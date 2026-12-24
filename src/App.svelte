@@ -15,13 +15,41 @@
   import { sampleGraph } from './lib/sample';
   import { loadPdf, noteFile, sendFile, type ShareFormat } from './lib/share';
   import { noteStore } from './lib/notes/store';
-  import { backlinks, buildGraph } from './lib/notes/links';
+  import { backlinks, buildGraph, parseLinks, parseTags } from './lib/notes/links';
   import type { Note } from './lib/notes/types';
   import type { GraphMode } from './lib/graph/types';
   import { formatConflictTitle, syncClient } from './lib/sync';
   import type { SyncStatus } from './lib/sync/types';
 
   type View = 'graph' | 'files' | 'search' | 'editor';
+  type DesktopTab = { key: string; kind: 'graph' } | { key: string; kind: 'note'; noteId: string };
+  type SidebarMode = 'files' | 'search';
+  type FolderBranch = { name: string; path: string; notes: Note[]; children: FolderBranch[] };
+  function buildFolderTree(entries: Note[]): FolderBranch {
+    const root: FolderBranch = { name: '/ raiz', path: '', notes: [], children: [] };
+    const byPath = new Map<string, FolderBranch>([['', root]]);
+    for (const note of entries) {
+      let parent = root;
+      for (const part of note.folder.split('/').filter(Boolean)) {
+        const path = parent.path ? `${parent.path}/${part}` : part;
+        let child = byPath.get(path);
+        if (!child) {
+          child = { name: part, path, notes: [], children: [] };
+          parent.children.push(child);
+          byPath.set(path, child);
+        }
+        parent = child;
+      }
+      parent.notes.push(note);
+    }
+    const sort = (branch: FolderBranch) => {
+      branch.children.sort((a, b) => a.name.localeCompare(b.name));
+      branch.notes.sort((a, b) => a.title.localeCompare(b.title));
+      branch.children.forEach(sort);
+    };
+    sort(root);
+    return root;
+  }
   let theme = $state('neon');
   let mode = $state<GraphMode>('brain');
   let settings = $state(loadSettings());
@@ -31,6 +59,19 @@
   let draft = $state({ title: '', folder: '', body: '' });
   let view = $state<View>('graph');
   let search = $state('');
+  let desktop = $state(false);
+  let desktopTabs = $state<DesktopTab[]>([{ key: 'graph', kind: 'graph' }]);
+  let activeTab = $state('graph');
+  let sidebarMode = $state<SidebarMode>('files');
+  let leftOpen = $state(true);
+  let rightOpen = $state(true);
+  let leftWidth = $state(260);
+  let contextMenu = $state<{ id: string; x: number; y: number } | null>(null);
+  let launcher = $state<'quick' | 'commands' | null>(null);
+  let launcherQuery = $state('');
+  let launcherInput = $state<HTMLInputElement | undefined>(undefined);
+  let tabSerial = 0;
+  let graphOpenNewTab = false;
   let ready = $state(false);
   let sending = $state(false);
   let attaching = $state(false);
@@ -59,6 +100,12 @@
   let attachmentRefs = $derived(parseAttachments(draft.body));
   let incoming = $derived(selected ? backlinks(notes, selected.id) : []);
   let folders = $derived([...new Set(notes.map((note) => note.folder))].sort());
+  let folderTree = $derived(buildFolderTree(notes));
+  let outgoing = $derived(selected ? parseLinks(draft.body) : []);
+  let currentTags = $derived(selected ? parseTags(draft.body) : []);
+  let launcherNotes = $derived(notes.filter((note) => note.title.toLocaleLowerCase().includes(launcherQuery.toLocaleLowerCase())).slice(0, 30));
+
+  $effect(() => { if (launcher && launcherInput) queueMicrotask(() => launcherInput?.focus()); });
 
   $effect(() => saveSettings(settings));
   $effect(() => {
@@ -74,6 +121,46 @@
 
   onMount(() => {
     void reload();
+    const desktopQuery = window.matchMedia('(min-width: 900px) and (pointer: fine)');
+    desktop = desktopQuery.matches;
+    const onDesktopChange = async () => {
+      await flush();
+      desktop = desktopQuery.matches;
+      if (desktop) {
+        if (view === 'editor' && selected) {
+          const existing = desktopTabs.find((tab) => tab.kind === 'note' && tab.noteId === selected?.id);
+          if (existing) activeTab = existing.key;
+          else {
+            const tab = { key: `note-${++tabSerial}`, kind: 'note' as const, noteId: selected.id };
+            desktopTabs = [...desktopTabs, tab];
+            activeTab = tab.key;
+          }
+        } else {
+          activeTab = 'graph';
+          if (view === 'search') sidebarMode = 'search';
+        }
+      } else {
+        view = activeTab === 'graph' ? 'graph' : selected ? 'editor' : 'files';
+      }
+    };
+    desktopQuery.addEventListener('change', onDesktopChange);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { launcher = null; contextMenu = null; return; }
+      if (!desktop || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const key = event.key.toLocaleLowerCase();
+      if (!['n', 'o', 'p', 'g', 'w'].includes(key)) return;
+      event.preventDefault();
+      if (key === 'n') void createNote();
+      if (key === 'o') { launcher = 'quick'; launcherQuery = ''; }
+      if (key === 'p') { launcher = 'commands'; launcherQuery = ''; }
+      if (key === 'g') void openGraphTab();
+      if (key === 'w') void closeTab(activeTab);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    const captureGraphModifier = (event: PointerEvent) => {
+      if (event.target instanceof HTMLCanvasElement) graphOpenNewTab = event.ctrlKey || event.metaKey;
+    };
+    window.addEventListener('pointerdown', captureGraphModifier, true);
     // Habilita :active em versões do Safari iOS que exigem um listener de toque.
     const enableTouchActive = () => {};
     document.addEventListener('touchstart', enableTouchActive, { passive: true });
@@ -91,6 +178,9 @@
       clearTimeout(saveTimer);
       void flush();
       document.removeEventListener('touchstart', enableTouchActive);
+      desktopQuery.removeEventListener('change', onDesktopChange);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('pointerdown', captureGraphModifier, true);
       unsubscribeStatus();
       unsubscribeRemote();
       window.visualViewport?.removeEventListener('resize', updateViewport);
@@ -112,6 +202,7 @@
       if (!selected || !currentId) return;
       const remote = fresh.find((note) => note.id === currentId);
       if (!remote) {
+        const removedId = currentId;
         // Com texto não salvo, o flush preserva o rascunho numa cópia.
         if (draft.title !== selected.title || draft.folder !== selected.folder || draft.body !== selected.body) {
           await flush();
@@ -121,7 +212,12 @@
         saveTimer = undefined;
         currentId = '';
         selected = null;
-        view = 'files';
+        if (desktop) {
+          desktopTabs = desktopTabs.filter((tab) => tab.kind !== 'note' || tab.noteId !== removedId);
+          if (!desktopTabs.some((tab) => tab.kind === 'graph')) desktopTabs = [{ key: 'graph', kind: 'graph' }, ...desktopTabs];
+          activeTab = 'graph';
+          view = 'graph';
+        } else view = 'files';
         message = 'A nota aberta foi excluída em outro dispositivo.';
         return;
       }
@@ -161,6 +257,7 @@
           currentId = copy.id;
           selected = copy;
           draft = { ...draft, title: copy.title };
+          if (desktop) desktopTabs = desktopTabs.map((tab) => tab.key === activeTab && tab.kind === 'note' ? { ...tab, noteId: copy.id } : tab);
         }
       }
       saveFailed = false;
@@ -169,57 +266,175 @@
     }).catch(() => { saveFailed = true; message = 'Falha ao salvar. Tente editar novamente.'; });
     return saving;
   }
-  async function openNote(id: string) {
+  async function openNote(id: string, newTab = false) {
     await flush();
+    if (saveFailed) return;
     const note = notes.find((item) => item.id === id) ?? await noteStore.get(id);
     if (!note) return;
+    if (desktop) {
+      const existing = newTab ? undefined : desktopTabs.find((tab) => tab.kind === 'note' && tab.noteId === id);
+      if (existing) activeTab = existing.key;
+      else if (!newTab) {
+        const current = desktopTabs.find((tab) => tab.key === activeTab);
+        if (current?.kind === 'note') {
+          desktopTabs = desktopTabs.map((tab) => tab.key === activeTab ? { ...tab, noteId: id } : tab);
+        } else {
+          const tab = { key: `note-${++tabSerial}`, kind: 'note' as const, noteId: id };
+          desktopTabs = [...desktopTabs, tab];
+          activeTab = tab.key;
+        }
+      } else {
+        const tab = { key: `note-${++tabSerial}`, kind: 'note' as const, noteId: id };
+        desktopTabs = [...desktopTabs, tab];
+        activeTab = tab.key;
+      }
+    }
     baseline = note;
     selected = note;
     currentId = note.id;
     draft = { title: note.title, folder: note.folder, body: note.body };
     view = 'editor';
   }
+  async function activateTab(key: string) {
+    if (key === activeTab) return;
+    await flush();
+    if (saveFailed) return;
+    const tab = desktopTabs.find((item) => item.key === key);
+    if (!tab) return;
+    activeTab = key;
+    if (tab.kind === 'graph') { view = 'graph'; return; }
+    const note = notes.find((item) => item.id === tab.noteId) ?? await noteStore.get(tab.noteId);
+    if (!note) { await closeTab(key); return; }
+    baseline = note;
+    selected = note;
+    currentId = note.id;
+    draft = { title: note.title, folder: note.folder, body: note.body };
+    view = 'editor';
+  }
+  async function closeTab(key: string) {
+    if (key === activeTab) {
+      await flush();
+      if (saveFailed) return;
+    }
+    const oldIndex = desktopTabs.findIndex((tab) => tab.key === key);
+    const remaining = desktopTabs.filter((tab) => tab.key !== key);
+    desktopTabs = remaining.length ? remaining : [{ key: 'graph', kind: 'graph' }];
+    if (activeTab === key) {
+      const next = desktopTabs[Math.max(0, Math.min(desktopTabs.length - 1, oldIndex - 1))];
+      activeTab = '';
+      await activateTab(next.key);
+    }
+  }
+  async function openGraphTab() {
+    await flush();
+    if (saveFailed) return;
+    if (!desktopTabs.some((tab) => tab.kind === 'graph')) desktopTabs = [{ key: 'graph', kind: 'graph' }, ...desktopTabs];
+    activeTab = 'graph';
+    view = 'graph';
+  }
   async function openGraphNode(id: string) {
+    const newTab = desktop && graphOpenNewTab;
+    graphOpenNewTab = false;
     const note = notes.find((item) => item.id === id);
-    if (note) { await openNote(id); return; }
+    if (note) { await openNote(id, newTab); return; }
     const node = graph.nodes.find((item) => item.id === id);
     if (node?.kind === 'attachment') {
       // O ponto do anexo abre a nota que o contém.
       const link = graph.links.find((item) => item.source === id || item.target === id);
-      if (link) await openNote(link.source === id ? link.target : link.source);
+      if (link) await openNote(link.source === id ? link.target : link.source, newTab);
       return;
     }
-    if (node?.kind === 'missing') await openOrCreate(node.title);
+    if (node?.kind === 'missing') await openOrCreate(node.title, newTab);
   }
-  async function openOrCreate(title: string) {
+  async function openOrCreate(title: string, newTab = false) {
     title = title.split('#')[0].trim();
     if (!title) return;
     const existing = notes.find((note) => note.title.toLocaleLowerCase() === title.toLocaleLowerCase());
-    if (existing) { await openNote(existing.id); return; }
+    if (existing) { await openNote(existing.id, newTab); return; }
     await createNote(title);
   }
   async function createNote(title = 'Sem título', folder = '') {
     await flush();
+    if (saveFailed) return;
     const note = await noteStore.create({ title, folder });
     notes = [...notes, note];
     syncClient.notifyLocalChange();
-    await openNote(note.id);
+    await openNote(note.id, desktop);
   }
   async function createToday() {
     const date = new Date();
     const title = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
     await openOrCreate(title);
   }
-  async function deleteNote() {
-    if (!selected || !confirm(`Excluir “${selected.title}”?`)) return;
-    clearTimeout(saveTimer);
-    const id = selected.id;
-    currentId = '';
+  async function deleteNoteById(id: string) {
+    const note = notes.find((item) => item.id === id);
+    if (!note || !confirm(`Excluir “${note.title}”?`)) return;
+    if (currentId === id) {
+      clearTimeout(saveTimer);
+      currentId = '';
+      baseline = null;
+      selected = null;
+    }
     await noteStore.remove(id);
     notes = notes.filter((note) => note.id !== id);
     syncClient.notifyLocalChange();
-    selected = null;
-    view = 'files';
+    desktopTabs = desktopTabs.filter((tab) => tab.kind !== 'note' || tab.noteId !== id);
+    if (!desktopTabs.length) desktopTabs = [{ key: 'graph', kind: 'graph' }];
+    if (desktop) {
+      if (!desktopTabs.some((tab) => tab.key === activeTab)) {
+        if (!desktopTabs.some((tab) => tab.kind === 'graph')) desktopTabs = [{ key: 'graph', kind: 'graph' }, ...desktopTabs];
+        activeTab = 'graph';
+      }
+      view = activeTab === 'graph' ? 'graph' : 'editor';
+    } else view = 'files';
+    contextMenu = null;
+  }
+  async function deleteNote() { if (selected) await deleteNoteById(selected.id); }
+  async function renameNote(id: string) {
+    contextMenu = null;
+    const note = notes.find((item) => item.id === id);
+    if (!note) return;
+    const title = prompt('Novo título da nota', note.title)?.trim();
+    if (!title || title === note.title) return;
+    if (currentId === id) await flush();
+    if (saveFailed) return;
+    const latest = notes.find((item) => item.id === id) ?? note;
+    try {
+      const updated = await noteStore.updateIfUnchanged(id, latest, { title, folder: latest.folder, body: latest.body });
+      if (!updated) { message = 'A nota mudou em outro dispositivo. Reabra antes de renomear.'; return; }
+      notes = notes.map((item) => item.id === id ? updated : item);
+      if (currentId === id) {
+        baseline = updated;
+        selected = updated;
+        draft.title = title;
+      }
+      syncClient.notifyLocalChange();
+    } catch { message = 'Não foi possível renomear a nota.'; }
+  }
+  function showContext(event: MouseEvent, id: string) {
+    if (!desktop) return;
+    event.preventDefault();
+    contextMenu = { id, x: Math.min(event.clientX, window.innerWidth - 180), y: Math.min(event.clientY, window.innerHeight - 110) };
+  }
+  function startSidebarResize(event: PointerEvent) {
+    if (!desktop || !leftOpen) return;
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = leftWidth;
+    const move = (next: PointerEvent) => { leftWidth = Math.max(190, Math.min(480, startWidth + next.clientX - startX)); };
+    const stop = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', stop); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop, { once: true });
+  }
+  function runCommand(command: string) {
+    launcher = null;
+    if (command === 'new') void createNote();
+    if (command === 'today') void createToday();
+    if (command === 'graph') void openGraphTab();
+    if (command === 'files') { leftOpen = true; sidebarMode = 'files'; }
+    if (command === 'search') { leftOpen = true; sidebarMode = 'search'; }
+    if (command === 'export') void exportNotes();
+    if (command === 'import') importInput.click();
   }
   async function addAttachments(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
@@ -303,6 +518,36 @@
   }
 </script>
 
+{#snippet graphContent()}
+  {#if !demo && notes.length === 0}
+    <div class="empty view-enter"><p>Nenhuma nota ainda.</p><button onclick={() => createNote()}>Criar primeira nota</button></div>
+  {:else}
+    <div class="graph-stage view-enter"><Graph {graph} {mode} display={settings.display} {replay} onopen={openGraphNode} /></div>
+  {/if}
+{/snippet}
+
+{#snippet folderContent(branch: FolderBranch)}
+  <details open class="folder-tree">
+    <summary><span>{branch.name}</span><button title={`Nova nota em ${branch.path || 'raiz'}`} aria-label={`Nova nota em ${branch.path || 'raiz'}`} onclick={(event) => { event.preventDefault(); event.stopPropagation(); void createNote('Sem título', branch.path); }}>＋</button></summary>
+    <div class="folder-children">
+      {#each branch.children as child (child.path)}{@render folderContent(child)}{/each}
+      <ul>{#each branch.notes as note (note.id)}<li><button class={{ 'current-note': activeTab !== 'graph' && selected?.id === note.id }} title={`${note.title} · Ctrl+clique abre em nova aba`} oncontextmenu={(event) => showContext(event, note.id)} onclick={(event) => openNote(note.id, event.ctrlKey || event.metaKey)}>{note.title}</button></li>{/each}</ul>
+    </div>
+  </details>
+{/snippet}
+
+{#snippet noteContent()}
+  {#if selected}
+    <section class="note-screen view-enter">
+      <div class="note-meta"><input aria-label="Título" class="title-input" bind:value={draft.title} placeholder="Título" /><input aria-label="Pasta" bind:value={draft.folder} placeholder="Pasta (vazia = raiz)" /><button aria-expanded={attaching} onclick={() => attaching = !attaching} disabled={attachmentBusy}>Anexar</button><button aria-expanded={sending} onclick={toggleSend}>Enviar</button><button class="danger" onclick={deleteNote}>Excluir</button></div>
+      {#if attaching}<div class="attach-menu" in:fly={{ y: -5, duration: motionDuration(), opacity: 0 }} out:fly={{ y: -5, duration: motionDuration(), opacity: 0 }}><button onclick={() => photoInput.click()}>Fotos</button><button onclick={() => cameraInput.click()}>Câmera</button><button onclick={() => fileInput.click()}>Arquivos</button><span>Até 10 MB por arquivo</span></div>{/if}
+      {#if sending}<div class="send-menu" in:fly={{ y: -5, duration: motionDuration(), opacity: 0 }} out:fly={{ y: -5, duration: motionDuration(), opacity: 0 }}><span>Enviar como</span><button onclick={() => sendNote('txt')}>TXT</button><button onclick={() => sendNote('pdf')}>PDF</button></div>{/if}
+      {#key selected.id}<MarkdownEditor bind:this={editor} bind:body={draft.body} titles={notes.map((note) => note.title)} onlink={openOrCreate} {desktop} />{/key}
+      {#if !desktop}<AttachmentList refs={attachmentRefs} /><details class="backlinks"><summary>Backlinks ({incoming.length})</summary><ul>{#each incoming as note}<li><button onclick={() => openNote(note.id)}>{note.title}</button></li>{/each}</ul></details>{/if}
+    </section>
+  {/if}
+{/snippet}
+
 <svelte:head><meta name="description" content="Openotes, notas conectadas" /></svelte:head>
 <main class="workspace">
   <header class="topbar">
@@ -319,12 +564,72 @@
 
   {#if message}<p class="status" role="status" in:fly={{ y: -6, duration: motionDuration(), opacity: 0 }} out:fly={{ y: -6, duration: motionDuration(), opacity: 0 }}>{message}<button aria-label="Dispensar aviso" onclick={() => message = ''}>×</button></p>{/if}
   {#if !ready}<div class="empty view-enter">Carregando notas…</div>
-  {:else if view === 'graph'}
-    {#if !demo && notes.length === 0}
-      <div class="empty view-enter"><p>Nenhuma nota ainda.</p><button onclick={() => createNote()}>Criar primeira nota</button></div>
-    {:else}
-      <div class="graph-stage view-enter"><Graph {graph} {mode} display={settings.display} {replay} onopen={openGraphNode} /></div>
+  {:else if desktop}
+    <div class="desktop-shell">
+      <nav class="desktop-rail" aria-label="Ferramentas">
+        <button title="Gráfico (Ctrl+G)" aria-label="Gráfico" class={{ active: activeTab === 'graph' }} onclick={openGraphTab}>◇</button>
+        <button title="Arquivos" aria-label="Arquivos" class={{ active: sidebarMode === 'files' && leftOpen }} onclick={() => { sidebarMode = 'files'; leftOpen = true; }}>▤</button>
+        <button title="Busca" aria-label="Busca" class={{ active: sidebarMode === 'search' && leftOpen }} onclick={() => { sidebarMode = 'search'; leftOpen = true; }}>⌕</button>
+        <button title="Nova nota (Ctrl+N)" aria-label="Nova nota" onclick={() => createNote()}>＋</button>
+        <button title="Nota de hoje" aria-label="Nota de hoje" onclick={createToday}>▣</button>
+        <button title="Exportar notas" aria-label="Exportar notas" onclick={exportNotes}>⇩</button>
+        <button title="Importar notas" aria-label="Importar notas" onclick={() => importInput.click()}>⇧</button>
+      </nav>
+      {#if leftOpen}
+        <aside class="desktop-sidebar" style:width={`${leftWidth}px`} aria-label="Barra lateral esquerda">
+          <header><strong>{sidebarMode === 'files' ? 'ARQUIVOS' : 'BUSCA'}</strong><button title="Recolher barra lateral" aria-label="Recolher barra lateral esquerda" onclick={() => leftOpen = false}>«</button></header>
+          {#if sidebarMode === 'files'}
+            <div class="sidebar-scroll">
+              {@render folderContent(folderTree)}
+              {#if notes.length === 0}<div class="sidebar-empty">Sem notas. <button onclick={() => createNote()}>Criar nota</button></div>{/if}
+            </div>
+          {:else}
+            <div class="sidebar-scroll sidebar-search"><input type="search" bind:value={search} aria-label="Buscar notas" placeholder="Buscar notas" /><p>"frase", tag:, pasta:, anexo:</p><ul>{#each results as hit (hit.note.id)}<SearchResult {hit} onopen={openNote} />{/each}</ul></div>
+          {/if}
+          <p class="sidebar-tip">Ctrl+O troca rápida · Ctrl+P comandos<br />No navegador, alguns atalhos podem ser reservados.</p>
+        </aside>
+        <button class="sidebar-resize" aria-label="Redimensionar barra lateral" title="Arraste ou use as setas" onpointerdown={startSidebarResize} onkeydown={(event) => { if (event.key === 'ArrowLeft') leftWidth = Math.max(190, leftWidth - 10); if (event.key === 'ArrowRight') leftWidth = Math.min(480, leftWidth + 10); }}></button>
+      {:else}
+        <button class="sidebar-reopen" title="Expandir barra lateral" aria-label="Expandir barra lateral esquerda" onclick={() => leftOpen = true}>»</button>
+      {/if}
+      <div class="desktop-center">
+        <div class="tab-strip" role="tablist" aria-label="Abas">
+          {#each desktopTabs as tab (tab.key)}
+            <div class={['tab-item', { active: activeTab === tab.key }]}>
+              <button role="tab" aria-selected={activeTab === tab.key} title={tab.kind === 'graph' ? 'Gráfico' : notes.find((note) => note.id === tab.noteId)?.title ?? 'Nota'} onclick={() => activateTab(tab.key)}>{tab.kind === 'graph' ? '◇ Gráfico' : notes.find((note) => note.id === tab.noteId)?.title ?? 'Nota'}</button>
+              <button class="tab-close" aria-label={`Fechar aba ${tab.kind === 'graph' ? 'Gráfico' : notes.find((note) => note.id === tab.noteId)?.title ?? 'Nota'}`} title="Fechar aba (Ctrl+W)" onclick={() => closeTab(tab.key)}>×</button>
+            </div>
+          {/each}
+          <button class="right-toggle" title={rightOpen ? 'Recolher detalhes' : 'Mostrar detalhes'} aria-label={rightOpen ? 'Recolher detalhes' : 'Mostrar detalhes'} onclick={() => rightOpen = !rightOpen}>{rightOpen ? '»' : '«'}</button>
+        </div>
+        <div class="desktop-content">
+          {#if activeTab === 'graph'}{@render graphContent()}{:else}{@render noteContent()}{/if}
+        </div>
+      </div>
+      {#if rightOpen}
+        <aside class="desktop-right" aria-label="Detalhes da nota">
+          <header><strong>DETALHES</strong><button title="Recolher detalhes" aria-label="Recolher detalhes" onclick={() => rightOpen = false}>»</button></header>
+          {#if activeTab === 'graph'}<p class="sidebar-empty">Abra uma nota para ver seus links e anexos.</p>
+          {:else if selected}
+            <div class="right-scroll">
+              <details open><summary>Backlinks ({incoming.length})</summary><ul>{#each incoming as note}<li><button onclick={(event) => openNote(note.id, event.ctrlKey || event.metaKey)}>{note.title}</button></li>{/each}</ul></details>
+              <details open><summary>Links de saída ({outgoing.length})</summary><ul>{#each outgoing as title}<li><button onclick={(event) => openOrCreate(title, event.ctrlKey || event.metaKey)}>{title}</button></li>{/each}</ul></details>
+              <details open><summary>Etiquetas ({currentTags.length})</summary><ul>{#each currentTags as tag}<li><span class="tag-label">{tag}</span></li>{/each}</ul></details>
+              <AttachmentList refs={attachmentRefs} />
+            </div>
+          {/if}
+        </aside>
+      {/if}
+    </div>
+    {#if contextMenu}<button class="context-dismiss" aria-label="Fechar menu de contexto" onclick={() => contextMenu = null}></button><div class="context-menu" style:left={`${contextMenu.x}px`} style:top={`${contextMenu.y}px`}><button onclick={() => renameNote(contextMenu!.id)}>Renomear</button><button class="danger" onclick={() => deleteNoteById(contextMenu!.id)}>Excluir…</button></div>{/if}
+    {#if launcher}
+      <div class="launcher-layer"><button class="launcher-dismiss" aria-label="Fechar janela" onclick={() => launcher = null}></button><dialog open class="launcher" aria-label={launcher === 'quick' ? 'Troca rápida' : 'Paleta de comandos'}><input type="search" bind:this={launcherInput} bind:value={launcherQuery} placeholder={launcher === 'quick' ? 'Abrir nota pelo título' : 'Digite um comando'} aria-label={launcher === 'quick' ? 'Buscar título' : 'Buscar comando'} />
+        {#if launcher === 'quick'}<ul>{#each launcherNotes as note}<li><button onclick={(event) => { launcher = null; void openNote(note.id, event.ctrlKey || event.metaKey); }}>{note.title}</button></li>{/each}</ul>
+        {:else}<ul>{#each [['new','Nova nota'],['today','Nota de hoje'],['graph','Abrir gráfico'],['files','Mostrar arquivos'],['search','Buscar notas'],['export','Exportar notas'],['import','Importar notas']] as command}{#if command[1].toLocaleLowerCase().includes(launcherQuery.toLocaleLowerCase())}<li><button onclick={() => runCommand(command[0])}>{command[1]}</button></li>{/if}{/each}</ul>{/if}
+      </dialog></div>
     {/if}
+  {:else if view === 'graph'}
+    {@render graphContent()}
   {:else if view === 'files'}
     <section class="browser view-enter"><h1>Arquivos</h1>
       {#if notes.length === 0}<div class="empty"><p>Nenhuma nota ainda.</p><button onclick={() => createNote()}>Criar primeira nota</button></div>{/if}
@@ -333,17 +638,10 @@
   {:else if view === 'search'}
     <section class="browser view-enter"><h1>Busca</h1><input class="search-input" type="search" bind:value={search} placeholder="Título ou texto" aria-label="Buscar notas" /><p class="search-hint">Use "frase exata", tag:nome, pasta:nome ou anexo:nome.</p><ul>{#each results as hit (hit.note.id)}<SearchResult {hit} onopen={openNote} />{/each}</ul>{#if results.length === 50}<p class="search-hint">Mostrando os primeiros 50 resultados. Refine a busca.</p>{/if}</section>
   {:else if selected}
-    <section class="note-screen view-enter">
-      <div class="note-meta"><input aria-label="Título" class="title-input" bind:value={draft.title} placeholder="Título" /><input aria-label="Pasta" bind:value={draft.folder} placeholder="Pasta (vazia = raiz)" /><button aria-expanded={attaching} onclick={() => attaching = !attaching} disabled={attachmentBusy}>Anexar</button><button aria-expanded={sending} onclick={toggleSend}>Enviar</button><button class="danger" onclick={deleteNote}>Excluir</button></div>
-      {#if attaching}<div class="attach-menu" in:fly={{ y: -5, duration: motionDuration(), opacity: 0 }} out:fly={{ y: -5, duration: motionDuration(), opacity: 0 }}><button onclick={() => photoInput.click()}>Fotos</button><button onclick={() => cameraInput.click()}>Câmera</button><button onclick={() => fileInput.click()}>Arquivos</button><span>Até 10 MB por arquivo</span></div>{/if}
-      {#if sending}<div class="send-menu" in:fly={{ y: -5, duration: motionDuration(), opacity: 0 }} out:fly={{ y: -5, duration: motionDuration(), opacity: 0 }}><span>Enviar como</span><button onclick={() => sendNote('txt')}>TXT</button><button onclick={() => sendNote('pdf')}>PDF</button></div>{/if}
-      {#key selected.id}<MarkdownEditor bind:this={editor} bind:body={draft.body} titles={notes.map((note) => note.title)} onlink={openOrCreate} />{/key}
-      <AttachmentList refs={attachmentRefs} />
-      <details class="backlinks"><summary>Backlinks ({incoming.length})</summary><ul>{#each incoming as note}<li><button onclick={() => openNote(note.id)}>{note.title}</button></li>{/each}</ul></details>
-    </section>
+    {@render noteContent()}
   {/if}
 
-  <nav class="bottom-nav" aria-label="Navegação">
+  {#if !desktop}<nav class="bottom-nav" aria-label="Navegação">
     <button class={{ active: view === 'graph' }} onclick={() => view = 'graph'}>◇<span>Gráfico</span></button>
     <button class={{ active: view === 'files' }} onclick={() => view = 'files'}>▤<span>Arquivos</span></button>
     <button class={{ active: view === 'search' }} onclick={() => view = 'search'}>⌕<span>Busca</span></button>
@@ -351,7 +649,7 @@
     <button onclick={createToday}>▣<span>Hoje</span></button>
     <button onclick={exportNotes}>⇩<span>Exportar</span></button>
     <button onclick={() => importInput.click()}>⇧<span>Importar</span></button>
-  </nav>
+  </nav>{/if}
   <input class="hidden-file" bind:this={importInput} type="file" accept="application/json,.json" onchange={importNotes} aria-label="Importar notas JSON" />
   <input class="hidden-file" bind:this={photoInput} type="file" accept="image/*" multiple onchange={addAttachments} aria-label="Escolher fotos" />
   <input class="hidden-file" bind:this={cameraInput} type="file" accept="image/*" capture="environment" onchange={addAttachments} aria-label="Usar câmera" />

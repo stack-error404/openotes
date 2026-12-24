@@ -4,15 +4,27 @@
   import { EditorView, keymap, placeholder } from '@codemirror/view';
   import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
   import { markdown } from '@codemirror/lang-markdown';
+  import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+  import { tags } from '@lezer/highlight';
   import { autocompletion, type CompletionContext } from '@codemirror/autocomplete';
 
-  let { body = $bindable(), titles, onlink }: {
+  let { body = $bindable(), titles, onlink, desktop = false }: {
     body: string;
     titles: string[];
-    onlink: (title: string) => void;
+    onlink: (title: string, newTab?: boolean) => void;
+    desktop?: boolean;
   } = $props();
   let host: HTMLDivElement;
   let view: EditorView;
+  const markdownHighlights = HighlightStyle.define([
+    { tag: tags.heading1, color: 'var(--green)', fontSize: '1.5em', fontWeight: '700' },
+    { tag: tags.heading2, color: 'var(--green)', fontSize: '1.3em', fontWeight: '700' },
+    { tag: [tags.heading3, tags.heading4, tags.heading5, tags.heading6], color: 'var(--green)', fontSize: '1.12em', fontWeight: '600' },
+    { tag: tags.strong, color: 'var(--fg)', fontWeight: '700' },
+    { tag: tags.emphasis, color: 'var(--fg)', fontStyle: 'italic' },
+    { tag: tags.monospace, color: 'var(--blue)', backgroundColor: 'var(--edge)' },
+    { tag: [tags.link, tags.url], color: 'var(--blue)', textDecoration: 'underline' },
+  ]);
 
   export function insertAtCursor(markdownText: string) {
     if (!view) return;
@@ -54,6 +66,7 @@
           history(),
           keymap.of([...defaultKeymap, ...historyKeymap]),
           markdown(),
+          ...(desktop ? [syntaxHighlighting(markdownHighlights)] : []),
           autocompletion({ override: [complete], activateOnTyping: true }),
           placeholder('Escreva em Markdown…  [[ para vincular uma nota'),
           EditorView.lineWrapping,
@@ -70,7 +83,7 @@
               for (const match of line.text.matchAll(re)) {
                 const start = match.index ?? 0;
                 if (offset >= start && offset <= start + match[0].length) {
-                  onlink(match[1].trim());
+                  onlink(match[1].trim(), event.ctrlKey || event.metaKey);
                   return true;
                 }
               }

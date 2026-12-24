@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { SearchHit } from '../search/types';
 
-  let { hit, onopen }: { hit: SearchHit; onopen: (id: string) => void } = $props();
+  let { hit, onopen }: { hit: SearchHit; onopen: (id: string, newTab?: boolean) => void } = $props();
   let parts = $derived.by(() => {
     const result: { text: string; highlighted: boolean }[] = [];
     const snippet = hit.snippet;
@@ -20,7 +20,7 @@
 </script>
 
 <li class="search-hit">
-  <button onclick={() => onopen(hit.note.id)}>
+  <button onclick={(event) => onopen(hit.note.id, event.ctrlKey || event.metaKey)}>
     <strong>{hit.note.title}</strong><small>{hit.note.folder || '/ raiz'}</small>
     {#if hit.snippet}<span class="snippet">{#each parts as part}{#if part.highlighted}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span>{/if}
   </button>

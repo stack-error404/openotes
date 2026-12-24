@@ -66,3 +66,6 @@ Codex: `src/App.svelte`, `src/lib/components/`, `src/styles/app.css`.
 Contratos: `src/lib/attachments/types.ts`, `src/lib/search/types.ts`. SQL: `supabase/anexos.sql`.
 Antigravity: `src/lib/attachments/`, `src/lib/search/`, `src/lib/sync/`, `src/lib/notes/`.
 Codex: `src/App.svelte`, `src/lib/components/`, `src/lib/editor/`, `src/styles/app.css`.
+
+## Etapa 6: layout de PC no estilo Obsidian (ATUAL)
+Só em telas largas (>= 900px e ponteiro fino); o layout do celular não muda.
