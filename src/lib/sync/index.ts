@@ -197,9 +197,15 @@ function createSupabaseBackend(supabase: SupabaseClient): SyncBackend {
   };
 }
 
+export interface AttachmentSyncAdapter {
+  countPending(): Promise<number>;
+  uploadPending(): Promise<void>;
+}
+
 export interface CreateSyncClientOptions {
   store: LocalNoteStore;
   backend: SyncBackend | null;
+  attachments?: AttachmentSyncAdapter;
   debounceMs?: number;
   periodicMs?: number;
   enableBrowserListeners?: boolean;
@@ -210,6 +216,7 @@ export function createSyncClient(options: CreateSyncClientOptions): SyncClient {
   const {
     store,
     backend,
+    attachments,
     debounceMs = LOCAL_DEBOUNCE_MS,
     periodicMs = PERIODIC_SYNC_MS,
     enableBrowserListeners = false,
@@ -239,9 +246,20 @@ export function createSyncClient(options: CreateSyncClientOptions): SyncClient {
     for (const listener of remoteListeners) listener();
   };
 
+  const countAllPending = async (): Promise<number> => {
+    const notesPending = await store.countDirty();
+    if (!attachments) return notesPending;
+    try {
+      const attachPending = await attachments.countPending();
+      return notesPending + attachPending;
+    } catch {
+      return notesPending;
+    }
+  };
+
   const refreshPending = async () => {
     try {
-      const pending = await store.countDirty();
+      const pending = await countAllPending();
       emitStatus({ pending });
     } catch {
       // Ignora erro transitório ao ler contagem pendente.
@@ -257,7 +275,7 @@ export function createSyncClient(options: CreateSyncClientOptions): SyncClient {
     if (owner === userId) return true;
 
     // Outro usuário entrou neste aparelho: nunca misture dados entre contas.
-    const pending = await store.countDirty();
+    const pending = await countAllPending();
     if (pending > 0) {
       emitStatus({
         state: 'error',
@@ -364,7 +382,7 @@ export function createSyncClient(options: CreateSyncClientOptions): SyncClient {
     }
 
     if (!isOnline()) {
-      const pending = await store.countDirty();
+      const pending = await countAllPending();
       emitStatus({ state: 'offline', pending, message: 'Sem conexão. Alterações salvas localmente.' });
       return;
     }
@@ -373,7 +391,7 @@ export function createSyncClient(options: CreateSyncClientOptions): SyncClient {
     try {
       user = await backend.getSessionUser();
     } catch (err) {
-      const pending = await store.countDirty();
+      const pending = await countAllPending();
       emitStatus({
         state: isNetworkError(err) ? 'offline' : 'error',
         pending,
@@ -383,7 +401,7 @@ export function createSyncClient(options: CreateSyncClientOptions): SyncClient {
     }
 
     if (!user) {
-      const pending = await store.countDirty();
+      const pending = await countAllPending();
       emitStatus({ state: 'signed-out', email: undefined, pending, message: undefined });
       return;
     }
@@ -394,10 +412,20 @@ export function createSyncClient(options: CreateSyncClientOptions): SyncClient {
       const okAccount = await ensureAccountIsolation(user.id);
       if (!okAccount) return;
 
+      // Envia anexos pendentes antes das notas; falha de anexo não impede as notas.
+      if (attachments) {
+        try {
+          await attachments.uploadPending();
+        } catch {
+          // Falha individual ou de Storage não bloqueia o envio das notas.
+        }
+      }
+
       const pulled = await pullAll(user.id);
       const pushed = await pushDirty(user.id);
 
-      const pending = await store.countDirty();
+      const notesPending = await store.countDirty();
+      const pending = await countAllPending();
       const totalConflicts = pulled.conflicts + pushed.conflicts;
 
       if (pulled.changed || pushed.changed) {
@@ -405,7 +433,7 @@ export function createSyncClient(options: CreateSyncClientOptions): SyncClient {
       }
 
       emitStatus({
-        state: pending > 0 ? 'syncing' : 'synced',
+        state: notesPending > 0 ? 'syncing' : 'synced',
         email: user.email,
         pending,
         lastSyncAt: Date.now(),
@@ -416,11 +444,11 @@ export function createSyncClient(options: CreateSyncClientOptions): SyncClient {
             : undefined,
       });
 
-      if (pending > 0) {
+      if (notesPending > 0) {
         rerunRequested = true;
       }
     } catch (err) {
-      const pending = await store.countDirty();
+      const pending = await countAllPending();
       emitStatus({
         state: isNetworkError(err) ? 'offline' : 'error',
         email: user.email,
@@ -545,6 +573,13 @@ export function createSyncClient(options: CreateSyncClientOptions): SyncClient {
   };
 }
 
+let sharedSupabaseClient: SupabaseClient | null = null;
+
+/** Reaproveita o mesmo cliente Supabase/GoTrue para anexos (evita segundo GoTrue). */
+export function getSupabaseClient(): SupabaseClient | null {
+  return sharedSupabaseClient;
+}
+
 function createConfiguredBackend(): SyncBackend | null {
   const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
   if (env?.MODE === 'test') return null;
@@ -552,7 +587,7 @@ function createConfiguredBackend(): SyncBackend | null {
   const key = env?.VITE_SUPABASE_ANON_KEY?.trim();
   if (!url || !key) return null;
 
-  const supabase = createClient(url, key, {
+  sharedSupabaseClient = createClient(url, key, {
     auth: {
       persistSession: true,
       autoRefreshToken: true,
@@ -561,11 +596,23 @@ function createConfiguredBackend(): SyncBackend | null {
     },
   });
 
-  return createSupabaseBackend(supabase);
+  return createSupabaseBackend(sharedSupabaseClient);
 }
+
+const lazyAttachments: AttachmentSyncAdapter = {
+  async countPending() {
+    const mod = await import('../attachments');
+    return mod.attachmentStore.countPending();
+  },
+  async uploadPending() {
+    const mod = await import('../attachments');
+    return mod.attachmentStore.uploadPending();
+  },
+};
 
 export const syncClient: SyncClient = createSyncClient({
   store: defaultNoteStore,
   backend: createConfiguredBackend(),
+  attachments: lazyAttachments,
   enableBrowserListeners: true,
 });

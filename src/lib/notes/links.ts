@@ -1,3 +1,4 @@
+import { parseAttachments } from '../attachments';
 import type { GraphData, NoteLink, NoteNode } from '../graph/types';
 import type { Note } from './types';
 
@@ -138,6 +139,22 @@ export function buildGraph(notes: Note[]): GraphData {
         });
       }
       addLink(note.id, tagId);
+    }
+
+    // Anexos [nome](anexo:ID) viram nós 'attachment'
+    const attachments = parseAttachments(note.body);
+    for (const attachment of attachments) {
+      const attachId = `attachment:${attachment.id}`;
+      if (!virtualIds.has(attachId)) {
+        virtualIds.add(attachId);
+        nodes.push({
+          id: attachId,
+          title: attachment.name,
+          folder: '',
+          kind: 'attachment',
+        });
+      }
+      addLink(note.id, attachId);
     }
   }
 

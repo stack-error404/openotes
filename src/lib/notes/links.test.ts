@@ -33,9 +33,9 @@ describe('backlinks', () => {
 });
 
 describe('buildGraph', () => {
-  it('cria nós de nota, missing e tag com links corretos', () => {
+  it('cria nós de nota, missing, tag e attachment com links corretos', () => {
     const notes: Note[] = [
-      makeNote('n1', 'Nota Um', 'Conecta com [[Nota Dois]] e [[Futura]]. #foco', 'projetos'),
+      makeNote('n1', 'Nota Um', 'Conecta com [[Nota Dois]], [[Futura]] e [foto.png](anexo:a1). #foco', 'projetos'),
       makeNote('n2', 'Nota Dois', 'Volta para [[Nota Um]]. #foco', 'estudos'),
     ];
     const graph = buildGraph(notes);
@@ -45,8 +45,10 @@ describe('buildGraph', () => {
     expect(byId.get('n2')?.kind).toBe('note');
     expect(byId.get('missing:futura')?.kind).toBe('missing');
     expect(byId.get('tag:#foco')?.kind).toBe('tag');
+    expect(byId.get('attachment:a1')?.kind).toBe('attachment');
+    expect(byId.get('attachment:a1')?.title).toBe('foto.png');
 
-    // n1-n2 (deduplicado), n1-missing:futura, n1-tag:#foco, n2-tag:#foco
-    expect(graph.links).toHaveLength(4);
+    // n1-n2 (deduplicado), n1-missing:futura, n1-tag:#foco, n2-tag:#foco, n1-attachment:a1
+    expect(graph.links).toHaveLength(5);
   });
 });

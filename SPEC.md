@@ -61,3 +61,8 @@ Contrato: `src/lib/sync/types.ts`. Banco: `supabase/schema.sql` (já aplicado; o
 Config: `.env.local` (VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY).
 Antigravity: `src/lib/sync/`, `src/lib/notes/` e testes.
 Codex: `src/App.svelte`, `src/lib/components/`, `src/styles/app.css`.
+
+## Etapa 4: anexos e busca (ATUAL)
+Contratos: `src/lib/attachments/types.ts`, `src/lib/search/types.ts`. SQL: `supabase/anexos.sql`.
+Antigravity: `src/lib/attachments/`, `src/lib/search/`, `src/lib/sync/`, `src/lib/notes/`.
+Codex: `src/App.svelte`, `src/lib/components/`, `src/lib/editor/`, `src/styles/app.css`.

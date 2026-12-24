@@ -3,7 +3,11 @@
   import Graph from './lib/graph/Graph.svelte';
   import GraphPanel from './lib/components/GraphPanel.svelte';
   import AccountPanel from './lib/components/AccountPanel.svelte';
+  import AttachmentList from './lib/components/AttachmentList.svelte';
+  import SearchResult from './lib/components/SearchResult.svelte';
   import MarkdownEditor from './lib/editor/MarkdownEditor.svelte';
+  import { attachmentMarkdown, attachmentStore, parseAttachments } from './lib/attachments';
+  import { searchNotes } from './lib/search';
   import { filterGraph } from './lib/graph/filter';
   import { loadSettings, saveSettings } from './lib/graph/settings';
   import { sampleGraph } from './lib/sample';
@@ -27,9 +31,15 @@
   let search = $state('');
   let ready = $state(false);
   let sending = $state(false);
+  let attaching = $state(false);
+  let attachmentBusy = $state(false);
   let message = $state('');
   let syncStatus = $state<SyncStatus>({ state: 'signed-out', pending: 0, conflicts: 0 });
   let importInput: HTMLInputElement;
+  let photoInput: HTMLInputElement;
+  let cameraInput: HTMLInputElement;
+  let fileInput: HTMLInputElement;
+  let editor = $state<MarkdownEditor | undefined>(undefined);
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let saving: Promise<void> = Promise.resolve();
   let currentId = '';
@@ -43,7 +53,8 @@
   const demoGraph = demo ? sampleGraph(1000) : null;
   let sourceGraph = $derived(demoGraph ?? buildGraph(notes));
   let graph = $derived(filterGraph(sourceGraph, settings.filters, settings.groups));
-  let results = $derived(notes.filter((note) => `${note.title} ${note.body}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())));
+  let results = $derived(searchNotes(notes, search).slice(0, 50));
+  let attachmentRefs = $derived(parseAttachments(draft.body));
   let incoming = $derived(selected ? backlinks(notes, selected.id) : []);
   let folders = $derived([...new Set(notes.map((note) => note.folder))].sort());
 
@@ -166,6 +177,12 @@
     const note = notes.find((item) => item.id === id);
     if (note) { await openNote(id); return; }
     const node = graph.nodes.find((item) => item.id === id);
+    if (node?.kind === 'attachment') {
+      // O ponto do anexo abre a nota que o contém.
+      const link = graph.links.find((item) => item.source === id || item.target === id);
+      if (link) await openNote(link.source === id ? link.target : link.source);
+      return;
+    }
     if (node?.kind === 'missing') await openOrCreate(node.title);
   }
   async function openOrCreate(title: string) {
@@ -197,6 +214,39 @@
     syncClient.notifyLocalChange();
     selected = null;
     view = 'files';
+  }
+  async function addAttachments(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const files = Array.from(input.files ?? []);
+    input.value = '';
+    attaching = false;
+    if (!selected || !files.length) return;
+    attachmentBusy = true;
+    let added = 0;
+    const failures: string[] = [];
+    try {
+      for (const file of files) {
+        if (file.size > 10 * 1024 * 1024) {
+          failures.push(`${file.name}: acima de 10 MB`);
+          continue;
+        }
+        try {
+          const ref = await attachmentStore.add(file);
+          const markdownText = `${attachmentMarkdown(ref)}\n`;
+          if (editor) editor.insertAtCursor(markdownText);
+          else draft.body += markdownText;
+          added++;
+        } catch {
+          failures.push(`${file.name}: não foi possível anexar`);
+        }
+      }
+      if (added) {
+        await flush();
+        syncClient.notifyLocalChange();
+      }
+      if (failures.length) message = failures.join(' · ');
+      else if (added) message = `${added} anexo${added === 1 ? '' : 's'} adicionado${added === 1 ? '' : 's'}.`;
+    } finally { attachmentBusy = false; }
   }
   function toggleSend() {
     sending = !sending;
@@ -275,12 +325,14 @@
       {#each folders as folder}<details open><summary>{folder || '/ raiz'}</summary><ul>{#each notes.filter((note) => note.folder === folder).sort((a, b) => a.title.localeCompare(b.title)) as note}<li><button onclick={() => openNote(note.id)}>{note.title}</button></li>{/each}</ul></details>{/each}
     </section>
   {:else if view === 'search'}
-    <section class="browser"><h1>Busca</h1><input class="search-input" type="search" bind:value={search} placeholder="Título ou texto" aria-label="Buscar notas" /><ul>{#each results as note}<li><button onclick={() => openNote(note.id)}>{note.title}<small>{note.folder || '/ raiz'}</small></button></li>{/each}</ul></section>
+    <section class="browser"><h1>Busca</h1><input class="search-input" type="search" bind:value={search} placeholder="Título ou texto" aria-label="Buscar notas" /><p class="search-hint">Use "frase exata", tag:nome, pasta:nome ou anexo:nome.</p><ul>{#each results as hit (hit.note.id)}<SearchResult {hit} onopen={openNote} />{/each}</ul>{#if results.length === 50}<p class="search-hint">Mostrando os primeiros 50 resultados. Refine a busca.</p>{/if}</section>
   {:else if selected}
     <section class="note-screen">
-      <div class="note-meta"><input aria-label="Título" class="title-input" bind:value={draft.title} placeholder="Título" /><input aria-label="Pasta" bind:value={draft.folder} placeholder="Pasta (vazia = raiz)" /><button aria-expanded={sending} onclick={toggleSend}>Enviar</button><button class="danger" onclick={deleteNote}>Excluir</button></div>
+      <div class="note-meta"><input aria-label="Título" class="title-input" bind:value={draft.title} placeholder="Título" /><input aria-label="Pasta" bind:value={draft.folder} placeholder="Pasta (vazia = raiz)" /><button aria-expanded={attaching} onclick={() => attaching = !attaching} disabled={attachmentBusy}>Anexar</button><button aria-expanded={sending} onclick={toggleSend}>Enviar</button><button class="danger" onclick={deleteNote}>Excluir</button></div>
+      {#if attaching}<div class="attach-menu"><button onclick={() => photoInput.click()}>Fotos</button><button onclick={() => cameraInput.click()}>Câmera</button><button onclick={() => fileInput.click()}>Arquivos</button><span>Até 10 MB por arquivo</span></div>{/if}
       {#if sending}<div class="send-menu"><span>Enviar como</span><button onclick={() => sendNote('txt')}>TXT</button><button onclick={() => sendNote('pdf')}>PDF</button></div>{/if}
-      {#key selected.id}<MarkdownEditor bind:body={draft.body} titles={notes.map((note) => note.title)} onlink={openOrCreate} />{/key}
+      {#key selected.id}<MarkdownEditor bind:this={editor} bind:body={draft.body} titles={notes.map((note) => note.title)} onlink={openOrCreate} />{/key}
+      <AttachmentList refs={attachmentRefs} />
       <details class="backlinks"><summary>Backlinks ({incoming.length})</summary><ul>{#each incoming as note}<li><button onclick={() => openNote(note.id)}>{note.title}</button></li>{/each}</ul></details>
     </section>
   {/if}
@@ -295,4 +347,7 @@
     <button onclick={() => importInput.click()}>⇧<span>Importar</span></button>
   </nav>
   <input class="hidden-file" bind:this={importInput} type="file" accept="application/json,.json" onchange={importNotes} aria-label="Importar notas JSON" />
+  <input class="hidden-file" bind:this={photoInput} type="file" accept="image/*" multiple onchange={addAttachments} aria-label="Escolher fotos" />
+  <input class="hidden-file" bind:this={cameraInput} type="file" accept="image/*" capture="environment" onchange={addAttachments} aria-label="Usar câmera" />
+  <input class="hidden-file" bind:this={fileInput} type="file" multiple onchange={addAttachments} aria-label="Escolher arquivos" />
 </main>

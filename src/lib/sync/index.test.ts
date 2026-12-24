@@ -294,4 +294,42 @@ describe('syncClient', () => {
 
     expect(await store.list()).toHaveLength(230);
   });
+
+  it('envia anexos antes das notas, soma pendentes e não bloqueia notas se anexo falhar', async () => {
+    const server = new FakeServer();
+    const store = freshStore();
+    const note = await store.create({ title: 'Com anexo', body: 'ok' });
+
+    const order: string[] = [];
+    let attachPending = 2;
+    const origInsert = server.toBackend();
+    const backend: SyncBackend = {
+      ...origInsert,
+      insertNote: async (uid, n) => {
+        order.push('note');
+        return origInsert.insertNote(uid, n);
+      },
+    };
+
+    const client = createSyncClient({
+      store,
+      backend,
+      attachments: {
+        countPending: async () => attachPending,
+        uploadPending: async () => {
+          order.push('attachment');
+          throw new Error('Storage indisponível');
+        },
+      },
+    });
+
+    let latest: SyncStatus | undefined;
+    client.subscribe((s) => (latest = s));
+    await client.syncNow();
+
+    expect(order).toEqual(['attachment', 'note']);
+    expect(server.getRow('user-a', note.id)?.title).toBe('Com anexo');
+    expect(latest?.pending).toBe(2);
+    expect(latest?.state).toBe('synced');
+  });
 });

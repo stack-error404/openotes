@@ -14,6 +14,17 @@
   let host: HTMLDivElement;
   let view: EditorView;
 
+  export function insertAtCursor(markdownText: string) {
+    if (!view) return;
+    const { from, to } = view.state.selection.main;
+    view.dispatch({
+      changes: { from, to, insert: markdownText },
+      selection: { anchor: from + markdownText.length },
+      scrollIntoView: true,
+    });
+    view.focus();
+  }
+
   $effect(() => {
     const incoming = body;
     if (view && incoming !== view.state.doc.toString()) {
