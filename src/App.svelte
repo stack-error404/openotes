@@ -1,10 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { fly } from 'svelte/transition';
   import Graph from './lib/graph/Graph.svelte';
   import GraphPanel from './lib/components/GraphPanel.svelte';
   import AccountPanel from './lib/components/AccountPanel.svelte';
   import AttachmentList from './lib/components/AttachmentList.svelte';
   import SearchResult from './lib/components/SearchResult.svelte';
+  import { motionDuration } from './lib/components/motion';
   import MarkdownEditor from './lib/editor/MarkdownEditor.svelte';
   import { attachmentMarkdown, attachmentStore, parseAttachments } from './lib/attachments';
   import { searchNotes } from './lib/search';
@@ -72,6 +74,9 @@
 
   onMount(() => {
     void reload();
+    // Habilita :active em versões do Safari iOS que exigem um listener de toque.
+    const enableTouchActive = () => {};
+    document.addEventListener('touchstart', enableTouchActive, { passive: true });
     const unsubscribeStatus = syncClient.subscribe((status) => { syncStatus = status; });
     const unsubscribeRemote = syncClient.onRemoteChange(() => { void refreshRemoteNotes(); });
     const leave = () => { void flush(); };
@@ -85,6 +90,7 @@
     return () => {
       clearTimeout(saveTimer);
       void flush();
+      document.removeEventListener('touchstart', enableTouchActive);
       unsubscribeStatus();
       unsubscribeRemote();
       window.visualViewport?.removeEventListener('resize', updateViewport);
@@ -311,26 +317,26 @@
     </div>
   </header>
 
-  {#if message}<p class="status" role="status">{message}<button aria-label="Dispensar aviso" onclick={() => message = ''}>×</button></p>{/if}
-  {#if !ready}<div class="empty">Carregando notas…</div>
+  {#if message}<p class="status" role="status" in:fly={{ y: -6, duration: motionDuration(), opacity: 0 }} out:fly={{ y: -6, duration: motionDuration(), opacity: 0 }}>{message}<button aria-label="Dispensar aviso" onclick={() => message = ''}>×</button></p>{/if}
+  {#if !ready}<div class="empty view-enter">Carregando notas…</div>
   {:else if view === 'graph'}
     {#if !demo && notes.length === 0}
-      <div class="empty"><p>Nenhuma nota ainda.</p><button onclick={() => createNote()}>Criar primeira nota</button></div>
+      <div class="empty view-enter"><p>Nenhuma nota ainda.</p><button onclick={() => createNote()}>Criar primeira nota</button></div>
     {:else}
-      <Graph {graph} {mode} display={settings.display} {replay} onopen={openGraphNode} />
+      <div class="graph-stage view-enter"><Graph {graph} {mode} display={settings.display} {replay} onopen={openGraphNode} /></div>
     {/if}
   {:else if view === 'files'}
-    <section class="browser"><h1>Arquivos</h1>
+    <section class="browser view-enter"><h1>Arquivos</h1>
       {#if notes.length === 0}<div class="empty"><p>Nenhuma nota ainda.</p><button onclick={() => createNote()}>Criar primeira nota</button></div>{/if}
       {#each folders as folder}<details open><summary>{folder || '/ raiz'}</summary><ul>{#each notes.filter((note) => note.folder === folder).sort((a, b) => a.title.localeCompare(b.title)) as note}<li><button onclick={() => openNote(note.id)}>{note.title}</button></li>{/each}</ul></details>{/each}
     </section>
   {:else if view === 'search'}
-    <section class="browser"><h1>Busca</h1><input class="search-input" type="search" bind:value={search} placeholder="Título ou texto" aria-label="Buscar notas" /><p class="search-hint">Use "frase exata", tag:nome, pasta:nome ou anexo:nome.</p><ul>{#each results as hit (hit.note.id)}<SearchResult {hit} onopen={openNote} />{/each}</ul>{#if results.length === 50}<p class="search-hint">Mostrando os primeiros 50 resultados. Refine a busca.</p>{/if}</section>
+    <section class="browser view-enter"><h1>Busca</h1><input class="search-input" type="search" bind:value={search} placeholder="Título ou texto" aria-label="Buscar notas" /><p class="search-hint">Use "frase exata", tag:nome, pasta:nome ou anexo:nome.</p><ul>{#each results as hit (hit.note.id)}<SearchResult {hit} onopen={openNote} />{/each}</ul>{#if results.length === 50}<p class="search-hint">Mostrando os primeiros 50 resultados. Refine a busca.</p>{/if}</section>
   {:else if selected}
-    <section class="note-screen">
+    <section class="note-screen view-enter">
       <div class="note-meta"><input aria-label="Título" class="title-input" bind:value={draft.title} placeholder="Título" /><input aria-label="Pasta" bind:value={draft.folder} placeholder="Pasta (vazia = raiz)" /><button aria-expanded={attaching} onclick={() => attaching = !attaching} disabled={attachmentBusy}>Anexar</button><button aria-expanded={sending} onclick={toggleSend}>Enviar</button><button class="danger" onclick={deleteNote}>Excluir</button></div>
-      {#if attaching}<div class="attach-menu"><button onclick={() => photoInput.click()}>Fotos</button><button onclick={() => cameraInput.click()}>Câmera</button><button onclick={() => fileInput.click()}>Arquivos</button><span>Até 10 MB por arquivo</span></div>{/if}
-      {#if sending}<div class="send-menu"><span>Enviar como</span><button onclick={() => sendNote('txt')}>TXT</button><button onclick={() => sendNote('pdf')}>PDF</button></div>{/if}
+      {#if attaching}<div class="attach-menu" in:fly={{ y: -5, duration: motionDuration(), opacity: 0 }} out:fly={{ y: -5, duration: motionDuration(), opacity: 0 }}><button onclick={() => photoInput.click()}>Fotos</button><button onclick={() => cameraInput.click()}>Câmera</button><button onclick={() => fileInput.click()}>Arquivos</button><span>Até 10 MB por arquivo</span></div>{/if}
+      {#if sending}<div class="send-menu" in:fly={{ y: -5, duration: motionDuration(), opacity: 0 }} out:fly={{ y: -5, duration: motionDuration(), opacity: 0 }}><span>Enviar como</span><button onclick={() => sendNote('txt')}>TXT</button><button onclick={() => sendNote('pdf')}>PDF</button></div>{/if}
       {#key selected.id}<MarkdownEditor bind:this={editor} bind:body={draft.body} titles={notes.map((note) => note.title)} onlink={openOrCreate} />{/key}
       <AttachmentList refs={attachmentRefs} />
       <details class="backlinks"><summary>Backlinks ({incoming.length})</summary><ul>{#each incoming as note}<li><button onclick={() => openNote(note.id)}>{note.title}</button></li>{/each}</ul></details>

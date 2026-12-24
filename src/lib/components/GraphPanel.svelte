@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fly } from 'svelte/transition';
+  import { motionDuration } from './motion';
   import type { GraphSettings } from '../graph/settings';
   import { resetSettings } from '../graph/settings';
 
@@ -31,7 +33,7 @@
   <button aria-label="Configurações do gráfico" title="Configurações do gráfico" aria-expanded={open} onclick={() => open = !open}>⚙</button>
 </div>
 {#if open}
-  <aside class="panel" aria-label="Configurações do gráfico">
+  <aside class="panel" aria-label="Configurações do gráfico" in:fly={{ x: 8, duration: motionDuration(), opacity: 0 }} out:fly={{ x: 8, duration: motionDuration(), opacity: 0 }}>
     <header><strong>GRÁFICO / CONFIGURAÇÕES</strong><button aria-label="Fechar configurações" onclick={() => open = false}>×</button></header>
     <div class="scroll">
       <details open>

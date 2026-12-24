@@ -117,3 +117,59 @@ main > footer { flex: none; padding: 9px 16px; color: var(--muted); font-size: 1
   .attachments-list li { flex-wrap: wrap; }
   .attachment-name { flex-basis: calc(100% - 60px); }
 }
+
+/* Resposta imediata ao toque, inclusive no Safari do iPhone. */
+button, .attachments-list a {
+  position: relative;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 140ms ease-out;
+}
+button::before, .attachments-list a::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--green);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease-out;
+}
+button.danger::before { background: var(--red); }
+button:active:not(:disabled), .attachments-list a:active { transform: scale(.96); }
+button:active:not(:disabled)::before, .attachments-list a:active::before { opacity: .16; }
+button:disabled { cursor: default; }
+
+/* A tela anterior sai imediatamente; a nova só recebe uma entrada curta. */
+.graph-stage { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.view-enter { animation: view-arrive 190ms ease-out both; }
+.graph-stage.view-enter, .note-screen.view-enter { animation-name: view-fade; }
+@keyframes view-arrive {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes view-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Indicador de aba: a linha aparece sem recalcular o layout. */
+.bottom-nav button::after {
+  content: '';
+  position: absolute;
+  left: 18%;
+  right: 18%;
+  bottom: 2px;
+  height: 2px;
+  background: var(--green);
+  opacity: 0;
+  transform: scaleX(.35);
+  pointer-events: none;
+  transition: transform 200ms ease-out, opacity 200ms ease-out;
+}
+.bottom-nav button.active::after { opacity: 1; transform: scaleX(1); }
+
+@media (prefers-reduced-motion: reduce) {
+  button, button::before, .attachments-list a, .attachments-list a::before,
+  .bottom-nav button::after { transition-duration: 0ms; }
+  .view-enter { animation: none; }
+}

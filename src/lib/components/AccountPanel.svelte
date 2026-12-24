@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fly } from 'svelte/transition';
+  import { motionDuration } from './motion';
   import type { SyncStatus } from '../sync/types';
 
   let { status, onSignIn, onSignUp, onSignOut, onSyncNow }: {
@@ -76,7 +78,7 @@
     {#if status.conflicts}<span class="sync-conflicts" title="Cópias de conflito">!{status.conflicts}</span>{/if}
   </button>
   {#if open}
-    <aside class="account-panel" aria-label="Conta e sincronização">
+    <aside class="account-panel" aria-label="Conta e sincronização" in:fly={{ x: 8, duration: motionDuration(), opacity: 0 }} out:fly={{ x: 8, duration: motionDuration(), opacity: 0 }}>
       <header><strong>CONTA / SINCRONIZAÇÃO</strong><button aria-label="Fechar painel de conta" onclick={() => open = false}>×</button></header>
       <div class="account-content">
         <p class="sync-summary">{labels[status.state]} · {status.pending} pendente{status.pending === 1 ? '' : 's'} · {status.conflicts} conflito{status.conflicts === 1 ? '' : 's'}</p>
