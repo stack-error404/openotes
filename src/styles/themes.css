@@ -1,0 +1,36 @@
+:root,
+[data-theme="neon"] {
+  --bg: #000000;
+  --fg: #E6E6E6;
+  --node: #8A939E;
+  --green: #39FF88;
+  --blue: #5CE1FF;
+  --red: #FF3B5C;
+  --muted: #7A8288;
+  --edge: rgba(230, 230, 230, 0.22);
+  --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+}
+
+[data-theme="hermes"] {
+  --bg: #0E2326;
+  --fg: #F2E8D5;
+  --node: #99A9A9;
+  --green: #6FD1A3;
+  --blue: #6EC6CA;
+  --red: #E86A6A;
+  --muted: #8FA3A6;
+  --edge: rgba(242, 232, 213, 0.22);
+  --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+}
+
+[data-theme="light"] {
+  --bg: #F7F7F5;
+  --fg: #14171A;
+  --node: #6E7781;
+  --green: #0E8A48;
+  --blue: #0077A8;
+  --red: #C8233C;
+  --muted: #5C6670;
+  --edge: rgba(20, 23, 26, 0.18);
+  --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+}

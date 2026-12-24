@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.local
+desktop.ini
+*.log
+.maestri/
+.claude/
+REVIEW-*.md
