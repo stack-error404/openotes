@@ -25,6 +25,7 @@
         "vite": "8.4.6"
     },
     "devDependencies": {
+        "@tauri-apps/cli": "^2.13.1",
         "@types/node": "26.6.12",
         "fake-indexeddb": "^6.2.9",
         "jsdom": "26.1.0",
