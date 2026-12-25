@@ -1,3 +1,9 @@
+<script module lang="ts">
+  // Lembrado entre aberturas do gráfico, para saber o que é novo.
+  const seenNodes = new Set<string>();
+  const seenLinks = new Set<string>();
+</script>
+
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import type { GraphData, GraphDisplay, GraphMode, Point } from './types';
@@ -55,6 +61,7 @@
   const pointers = new Map<number, Point>();
   let draggingId: string | null = null;
   let tapNodeId: string | null = null;
+  let emptyTap: Point | null = null;
   let tapStartX = 0;
   let tapStartY = 0;
   let tapMoved = false;
@@ -90,6 +97,46 @@
   let brainAlpha = 1;
   let followUntil = 0;
   let glowFolder: string | null = null;
+
+  // Foco (sinapses) e nascimento de notas e links.
+  let focusIndex = -1;
+  let focusAmount = 0;
+  let focusSet = new Uint8Array(0);
+  const births = new Map<string, number>();
+  const linkBirths = new Map<string, number>();
+  const BIRTH_SECONDS = 1.1;
+
+  /** A nota em foco é a segurada/sob o mouse; senão, a selecionada. */
+  function updateFocus() {
+    const next = sim.getNodeIndex(draggingId ?? hoverId ?? selectedId);
+    if (next === -1) return;
+    if (next === focusIndex && focusSet.length === sim.nodes.length) return;
+    focusIndex = next;
+    focusSet = new Uint8Array(sim.nodes.length);
+    focusSet[next] = 1;
+    for (const other of sim.getAdjacency(next)) focusSet[other] = 1;
+  }
+
+  /** Marca o que apareceu agora; cargas grandes (sincronização, filtros) não animam. */
+  function registerNew(next: GraphData) {
+    const nodeIds = next.nodes.map((node) => node.id).filter((id) => !seenNodes.has(id));
+    const linkIds = next.links
+      .map((link) => `${link.source}\n${link.target}`)
+      .filter((id) => !seenLinks.has(id));
+    if (!reducedMotion && seenNodes.size && nodeIds.length <= 8) for (const id of nodeIds) births.set(id, 0);
+    if (!reducedMotion && seenNodes.size && linkIds.length <= 8) for (const id of linkIds) linkBirths.set(id, 0);
+    for (const id of nodeIds) seenNodes.add(id);
+    for (const id of linkIds) seenLinks.add(id);
+  }
+
+  function advance(map: Map<string, number>, dt: number): boolean {
+    for (const [id, t] of map) {
+      const next = t + dt / BIRTH_SECONDS;
+      if (next >= 1) map.delete(id);
+      else map.set(id, next);
+    }
+    return map.size > 0;
+  }
 
   // Interpolação suave do zoom por roda do mouse.
   let zoomActive = false;
@@ -176,6 +223,11 @@
       brain: brainLayout,
       brainAlpha,
       glowFolder,
+      focusIndex,
+      focusAmount,
+      focusSet,
+      births,
+      linkBirths,
       fastGesture,
       scratch,
       ctrl: sim.ctrl,
@@ -282,6 +334,27 @@
       }
     }
 
+    // Foco: o resto apaga aos poucos e os pulsos seguem enquanto houver foco.
+    updateFocus();
+    const focused = sim.getNodeIndex(draggingId ?? hoverId ?? selectedId) !== -1;
+    const focusGoal = focused ? 1 : 0;
+    if (focusAmount !== focusGoal) {
+      focusAmount = reducedMotion ? focusGoal : focusAmount + (focusGoal - focusAmount) * (1 - Math.exp(-11 * dt));
+      if (Math.abs(focusGoal - focusAmount) < 0.02) focusAmount = focusGoal;
+      dirty = true;
+      animating = true;
+    }
+    if (focused && !reducedMotion) {
+      dirty = true;
+      animating = true;
+    }
+    if (births.size || linkBirths.size) {
+      const a = advance(births, dt);
+      const b = advance(linkBirths, dt);
+      dirty = true;
+      animating = animating || a || b;
+    }
+
     // 3) Física no Web Worker.
     if (bench) runBench();
     const moving = engine.step(dt);
@@ -344,6 +417,8 @@
   function hover(id: string | null, e?: PointerEvent) {
     if (id === hoverId) return;
     hoverId = id;
+    dirty = true;
+    schedule();
     if (canvas) canvas.style.cursor = id ? 'pointer' : '';
     onhover?.(id && e ? { id, x: e.clientX, y: e.clientY } : null);
   }
@@ -401,6 +476,7 @@
         draggingId = null;
         tapNodeId = null;
         tapMoved = false;
+        emptyTap = { x: p.x, y: p.y };
         panning = true;
         panLastX = p.x;
         panLastY = p.y;
@@ -498,8 +574,14 @@
   }
 
   function up(e: PointerEvent) {
+    const end = pointers.get(e.pointerId);
     pointers.delete(e.pointerId);
     if (pointers.size === 0) {
+      if (emptyTap && end && Math.hypot(end.x - emptyTap.x, end.y - emptyTap.y) <= TAP_TOLERANCE) {
+        selectedId = null;
+        selectedIndex = -1;
+      }
+      emptyTap = null;
       const openId = tapNodeId && !tapMoved ? tapNodeId : null;
       if (draggingId) {
         engine.release();
@@ -561,6 +643,8 @@
   $effect(() => {
     const next = graph;
     untrack(() => {
+      registerNew(next);
+      focusIndex = -1;
       engine.setGraph(next, mode);
       selectedIndex = sim.getNodeIndex(selectedId);
       if (selectedIndex === -1) selectedId = null;

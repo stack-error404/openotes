@@ -74,7 +74,19 @@ export interface DrawOptions {
   ctrl?: Float32Array;
   /** Segundos; 0 desliga a respiração. */
   time?: number;
+  /** Nota em foco (sob o mouse, segurada ou selecionada) e quanto o resto já apagou (0 a 1). */
+  focusIndex?: number;
+  focusAmount?: number;
+  /** 1 = a própria nota em foco e as ligadas a ela. */
+  focusSet?: Uint8Array;
+  /** Progresso (0 a 1) das notas e links recém-criados. */
+  births?: Map<string, number>;
+  linkBirths?: Map<string, number>;
 }
+
+/** Máximo de links com degradê por quadro; além disso ficam na cor neutra. */
+const MAX_GRADIENTS = 600;
+const MAX_PULSES = 40;
 
 /** Textura de halo pronta por cor: nada de shadowBlur nem filtros por nó. */
 function halo(cache: Map<string, HTMLCanvasElement>, color: string): HTMLCanvasElement {
@@ -268,72 +280,161 @@ export function drawGraph(
   const dense = scale < 0.4 && linkCount > 300;
   const restSq = (150 * display.linkDistance) ** 2;
 
-  const curve = (i: number) => {
+  const focus = options.focusIndex ?? -1;
+  const amount = focus >= 0 && focus < count ? options.focusAmount ?? 1 : 0;
+  const focusSet = options.focusSet;
+  const births = options.births;
+  const linkBirths = options.linkBirths;
+
+  /** Ponto de controle da curva (o meio simulado fica sobre ela). */
+  const control = (i: number): [number, number] => {
+    const na = nodes[linkA[i]];
+    const nb = nodes[linkB[i]];
+    if (!ctrl || ctrl.length <= i * 2 + 1) return [(na.x + nb.x) / 2, (na.y + nb.y) / 2];
+    return [2 * ctrl[i * 2] - (na.x + nb.x) / 2, 2 * ctrl[i * 2 + 1] - (na.y + nb.y) / 2];
+  };
+
+  /** Traça a curva de `from` até a outra ponta, ou só até a fração `upTo`. */
+  const curve = (i: number, upTo = 1) => {
     const ia = linkA[i];
     const ib = linkB[i];
     const ax = pos[ia * 2];
     const ay = pos[ia * 2 + 1];
     const bx = pos[ib * 2];
     const by = pos[ib * 2 + 1];
+    const [cx, cy] = control(i);
     ctx.moveTo(ax, ay);
-    if (ctrl && ctrl.length > i * 2 + 1) {
-      // A curva passa pelo ponto do meio simulado.
-      const na = nodes[ia];
-      const nb = nodes[ib];
-      ctx.quadraticCurveTo(
-        2 * ctrl[i * 2] - (na.x + nb.x) / 2,
-        2 * ctrl[i * 2 + 1] - (na.y + nb.y) / 2,
-        bx,
-        by,
-      );
-    } else {
-      ctx.lineTo(bx, by);
+    if (upTo >= 1) {
+      ctx.quadraticCurveTo(cx, cy, bx, by);
+      return;
     }
+    const t = Math.max(0, upTo);
+    const u = 1 - t;
+    ctx.quadraticCurveTo(
+      ax + (cx - ax) * t,
+      ay + (cy - ay) * t,
+      u * u * ax + 2 * u * t * cx + t * t * bx,
+      u * u * ay + 2 * u * t * cy + t * t * by,
+    );
   };
+
+  const visible = (i: number) => {
+    const a = nodes[linkA[i]];
+    const b = nodes[linkB[i]];
+    return !(
+      (a.x < cullMinX && b.x < cullMinX) ||
+      (a.x > cullMaxX && b.x > cullMaxX) ||
+      (a.y < cullMinY && b.y < cullMinY) ||
+      (a.y > cullMaxY && b.y > cullMaxY)
+    );
+  };
+  const born = (i: number) =>
+    linkBirths?.size ? linkBirths.get(`${nodes[linkA[i]].id}\n${nodes[linkB[i]].id}`) : undefined;
 
   ctx.lineCap = 'round';
   ctx.strokeStyle = colors.edge;
-  ctx.globalAlpha = Math.min(1, (dense ? 0.3 : 0.85) * (0.4 + 0.6 * brightness));
+  const baseAlpha = Math.min(1, (dense ? 0.3 : 0.85) * (0.4 + 0.6 * brightness)) * (1 - 0.75 * amount);
+  ctx.globalAlpha = baseAlpha;
+  const colored: number[] = [];
+  const growing: number[] = [];
   for (let tension = 0; tension < WIDTHS.length; tension++) {
     ctx.lineWidth = lineWidth * WIDTHS[tension];
     ctx.beginPath();
     for (let i = 0; i < linkCount; i++) {
+      if (!visible(i)) continue;
       const a = nodes[linkA[i]];
       const b = nodes[linkB[i]];
-      if (
-        (a.x < cullMinX && b.x < cullMinX) ||
-        (a.x > cullMaxX && b.x > cullMaxX) ||
-        (a.y < cullMinY && b.y < cullMinY) ||
-        (a.y > cullMaxY && b.y > cullMaxY)
-      ) {
-        continue;
-      }
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const rest = mode === 'brain' ? (b.tx - a.tx) ** 2 + (b.ty - a.ty) ** 2 : restSq;
       const ratio = (dx * dx + dy * dy) / (rest || 1);
-      if ((ratio < 0.75 ? 0 : ratio > 1.3 ? 2 : 1) === tension) curve(i);
+      if ((ratio < 0.75 ? 0 : ratio > 1.3 ? 2 : 1) !== tension) continue;
+      if (born(i) !== undefined) growing.push(i);
+      else if ((a.color || b.color) && colored.length < MAX_GRADIENTS) colored.push(i);
+      else curve(i);
     }
+    ctx.stroke();
+  }
+
+  // Links entre notas coloridas vão em degradê de uma cor para a outra.
+  ctx.lineWidth = lineWidth * 1.15;
+  ctx.globalAlpha = Math.min(1, baseAlpha * 0.8);
+  for (const i of colored) {
+    const ia = linkA[i];
+    const ib = linkB[i];
+    const gradient = ctx.createLinearGradient(pos[ia * 2], pos[ia * 2 + 1], pos[ib * 2], pos[ib * 2 + 1]);
+    gradient.addColorStop(0, nodes[ia].color || colors.node);
+    gradient.addColorStop(1, nodes[ib].color || colors.node);
+    ctx.strokeStyle = gradient;
+    ctx.beginPath();
+    curve(i);
+    ctx.stroke();
+  }
+
+  // Link novo se desenha de uma ponta à outra.
+  if (growing.length) {
+    ctx.strokeStyle = colors.blue;
+    ctx.lineWidth = lineWidth * 1.6;
+    ctx.globalAlpha = 0.9;
+    ctx.beginPath();
+    for (const i of growing) curve(i, born(i));
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
 
-  // Destaca em azul os links ligados à nota selecionada.
-  if (selectedIndex >= 0 && selectedIndex < count) {
+  // Foco: links da nota em azul, com pulsos de luz saindo dela como sinapses.
+  if (amount > 0) {
+    const mine: number[] = [];
+    for (let i = 0; i < linkCount; i++) if (linkA[i] === focus || linkB[i] === focus) mine.push(i);
     ctx.strokeStyle = colors.blue;
     ctx.lineWidth = lineWidth * 1.45;
+    ctx.globalAlpha = 0.75 * amount;
     ctx.beginPath();
-    for (let i = 0; i < linkCount; i++) {
-      if (linkA[i] === selectedIndex || linkB[i] === selectedIndex) curve(i);
-    }
+    for (const i of mine) curve(i);
     ctx.stroke();
+
+    if (time) {
+      const sprite = halo(scratch.halos, colors.blue);
+      const size = 18 * invScale;
+      ctx.globalAlpha = amount;
+      ctx.fillStyle = colors.fg;
+      for (let n = 0; n < Math.min(mine.length, MAX_PULSES); n++) {
+        const i = mine[n];
+        const phase = (time * 0.75 + n * 0.37) % 1;
+        const t = linkA[i] === focus ? phase : 1 - phase;
+        const u = 1 - t;
+        const [cx, cy] = control(i);
+        const ia = linkA[i];
+        const ib = linkB[i];
+        const x = u * u * pos[ia * 2] + 2 * u * t * cx + t * t * pos[ib * 2];
+        const y = u * u * pos[ia * 2 + 1] + 2 * u * t * cy + t * t * pos[ib * 2 + 1];
+        ctx.drawImage(sprite, x - size / 2, y - size / 2, size, size);
+        ctx.beginPath();
+        ctx.arc(x, y, 1.6 * invScale, 0, TWO_PI);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
   }
 
-  // 2) Halos e nós em lote por cor.
-  const selectedRadius =
-    selectedIndex >= 0 && selectedIndex < count ? Math.max(radius[selectedIndex] * 1.35, 6.5 * sizeMul) : 0;
-  const nodePad = 40 * invScale + 30;
+  // 2) Halos e nós: núcleo claro, anel neon; link quebrado é um anel vazio.
+  const selected = selectedIndex >= 0 && selectedIndex < count ? selectedIndex : -1;
+  if (selected >= 0) radius[selected] = Math.max(radius[selected] * 1.35, 6.5 * sizeMul);
+  const selectedRadius = selected >= 0 ? radius[selected] : 0;
 
+  // Nota nova nasce crescendo, com um anel que se abre.
+  const rings: { index: number; t: number }[] = [];
+  if (births?.size) {
+    for (let i = 0; i < count; i++) {
+      const t = births.get(nodes[i].id);
+      if (t === undefined) continue;
+      rings.push({ index: i, t });
+      const k = Math.min(1, t * 2.2) - 1;
+      radius[i] *= Math.max(0, 1 + 2.7 * k * k * k + 1.7 * k * k);
+    }
+  }
+
+  const nodePad = 40 * invScale + 30;
   const { buckets, activeColors, labelIndices } = scratch;
   for (let i = 0; i < activeColors.length; i++) {
     const arr = buckets.get(activeColors[i]);
@@ -343,65 +444,89 @@ export function drawGraph(
   labelIndices.length = 0;
 
   const drawLabels = !fastGesture && (scale >= display.labelZoom || nodes.length < 100);
+  const dimmed = (i: number) => amount > 0 && !(focusSet && focusSet[i]);
 
   for (let i = 0; i < count; i++) {
     const n = nodes[i];
     if (n.x < minX - nodePad || n.x > maxX + nodePad || n.y < minY - nodePad || n.y > maxY + nodePad) {
       continue;
     }
-    if (drawLabels && i !== selectedIndex && labelIndices.length < MAX_LABELS) {
+    if (drawLabels && i !== selected && !dimmed(i) && labelIndices.length < MAX_LABELS) {
       labelIndices.push(i);
     }
-    if (i === selectedIndex) continue;
-
-    const color = n.color || colors.node;
-    let bucket = buckets.get(color);
+    const color = i === selected || (amount > 0 && i === focus) ? colors.blue : n.color || colors.node;
+    const key = dimmed(i) ? `-${color}` : color;
+    let bucket = buckets.get(key);
     if (!bucket) {
       bucket = [];
-      buckets.set(color, bucket);
+      buckets.set(key, bucket);
     }
-    if (bucket.length === 0) activeColors.push(color);
+    if (bucket.length === 0) activeColors.push(key);
     bucket.push(i);
   }
 
   for (let c = 0; c < activeColors.length; c++) {
-    const color = activeColors[c];
-    const bucket = buckets.get(color)!;
-    if (brightness > 0 && !fastGesture) {
+    const key = activeColors[c];
+    const faded = key.startsWith('-');
+    const color = faded ? key.slice(1) : key;
+    const bucket = buckets.get(key)!;
+    const alpha = faded ? 1 - 0.8 * amount : 1;
+
+    if (brightness > 0 && !fastGesture && !faded) {
       const sprite = halo(scratch.halos, color);
-      ctx.globalAlpha = Math.min(1, 0.7 * brightness);
+      ctx.globalAlpha = Math.min(1, 0.85 * brightness);
       for (let j = 0; j < bucket.length; j++) {
         const i = bucket[j];
-        const size = radius[i] * 6;
+        const size = radius[i] * (i === selected ? 8 : 6.5);
         ctx.drawImage(sprite, pos[i * 2] - size / 2, pos[i * 2 + 1] - size / 2, size, size);
       }
-      ctx.globalAlpha = 1;
     }
+
+    ctx.globalAlpha = alpha;
     ctx.fillStyle = color;
     ctx.beginPath();
     for (let j = 0; j < bucket.length; j++) {
       const i = bucket[j];
+      if (nodes[i].kind === 'missing') continue;
       ctx.moveTo(pos[i * 2] + radius[i], pos[i * 2 + 1]);
       ctx.arc(pos[i * 2], pos[i * 2 + 1], radius[i], 0, TWO_PI);
     }
     ctx.fill();
-  }
 
-  // Nó selecionado sempre por cima.
-  if (selectedRadius) {
-    const x = pos[selectedIndex * 2];
-    const y = pos[selectedIndex * 2 + 1];
-    if (brightness > 0) {
-      const size = selectedRadius * 7;
-      ctx.globalAlpha = Math.min(1, brightness);
-      ctx.drawImage(halo(scratch.halos, colors.blue), x - size / 2, y - size / 2, size, size);
-      ctx.globalAlpha = 1;
-    }
-    ctx.fillStyle = colors.blue;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.3 * invScale;
     ctx.beginPath();
-    ctx.arc(x, y, selectedRadius, 0, TWO_PI);
+    for (let j = 0; j < bucket.length; j++) {
+      const i = bucket[j];
+      if (nodes[i].kind !== 'missing') continue;
+      ctx.moveTo(pos[i * 2] + radius[i], pos[i * 2 + 1]);
+      ctx.arc(pos[i * 2], pos[i * 2 + 1], radius[i], 0, TWO_PI);
+    }
+    ctx.stroke();
+
+    // Núcleo claro, só quando o ponto é grande o bastante para aparecer.
+    ctx.globalAlpha = alpha * Math.min(1, 0.65 * brightness);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    for (let j = 0; j < bucket.length; j++) {
+      const i = bucket[j];
+      const core = radius[i] * 0.42;
+      if (nodes[i].kind === 'missing' || core * scale < 0.9) continue;
+      ctx.moveTo(pos[i * 2] + core, pos[i * 2 + 1]);
+      ctx.arc(pos[i * 2], pos[i * 2 + 1], core, 0, TWO_PI);
+    }
     ctx.fill();
   }
+
+  ctx.strokeStyle = colors.blue;
+  ctx.lineWidth = 1.5 * invScale;
+  for (const { index, t } of rings) {
+    ctx.globalAlpha = 1 - t;
+    ctx.beginPath();
+    ctx.arc(pos[index * 2], pos[index * 2 + 1], radius[index] + t * 46 * invScale, 0, TWO_PI);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
 
   // 3) Rótulos abaixo do ponto a partir de display.labelZoom (suprimidos durante gestos rápidos).
   if (drawLabels) {
