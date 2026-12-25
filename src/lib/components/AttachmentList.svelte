@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { FileText } from '@lucide/svelte';
   import { onDestroy } from 'svelte';
   import { attachmentStore } from '../attachments';
   import type { AttachmentRef } from '../attachments/types';
@@ -63,7 +64,7 @@
     <ul>
       {#each items as item (item.ref.id)}
         <li>
-          {#if item.url && item.image}<img src={item.url} alt="" loading="lazy" />{:else}<span class="attachment-icon">▧</span>{/if}
+          {#if item.url && item.image}<img src={item.url} alt="" loading="lazy" />{:else}<span class="attachment-icon"><FileText size={20} /></span>{/if}
           <span class="attachment-name">{item.ref.name}</span>
           {#if item.url}
             <a href={item.url} target="_blank" rel="noopener noreferrer" aria-label={`Abrir ${item.ref.name}`}>Abrir</a>

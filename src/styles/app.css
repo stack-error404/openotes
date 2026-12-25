@@ -230,3 +230,71 @@ button:disabled { cursor: default; }
   .launcher ul { margin-top: 8px; }
   .launcher li button { min-height: 42px; padding-left: 10px; }
 }
+
+/* R4: superfícies quietas, com cor intensa reservada para seleção e ações primárias. */
+.workspace { position: relative; background: var(--bg); }
+.topbar, .desktop-rail, .desktop-sidebar, .desktop-right, .bottom-nav { background: var(--surface); }
+.tab-strip, .note-meta, .send-menu, .attach-menu, .desktop-sidebar > header, .desktop-right > header { background: var(--surface); }
+.tab-item.active, .folder-tree li button.current-note { background: var(--surface-raised); }
+button, select { background: transparent; border-color: transparent; color: var(--fg); }
+button:not(:disabled):hover { background: var(--surface-hover); }
+button.active, .tab-item.active button, .auth-mode button.chosen, .folder-tree li button.current-note { color: var(--green); }
+input { background: var(--surface-raised); border-color: var(--separator); }
+.topbar, .bottom-nav, .desktop-rail, .desktop-sidebar, .desktop-right, .tab-strip,
+.folder-tree, .folder-tree li button, .browser li button, .right-scroll details,
+.panel header, .panel footer, .account-panel header, .note-meta, .send-menu,
+.attach-menu, .backlinks, .attachments-list, .attachments-list li { border-color: var(--separator); }
+.panel, .account-panel, .context-menu, .launcher { background: var(--surface-raised); border-color: var(--separator); }
+.panel summary, .right-scroll summary, .backlinks summary, .attachments-list summary { color: var(--muted); }
+.panel details[open] > summary, .right-scroll details[open] > summary { color: var(--fg); }
+.panel button, .account-panel button { color: var(--fg); }
+.account-panel .auth-mode button.chosen { color: var(--green); }
+.note-screen { background: var(--surface); }
+.note-screen .title-input { font-family: var(--font-body); font-weight: 650; }
+.note-preview { position: fixed; z-index: 50; width: 320px; max-height: 180px; padding: 14px 16px; overflow: hidden; pointer-events: none; background: var(--surface-raised); color: var(--fg); border: 1px solid var(--separator); border-radius: 10px; box-shadow: 0 14px 36px var(--separator); }
+.note-preview strong { display: block; font-family: var(--font-body); font-size: 14px; letter-spacing: 0; }
+.note-preview small { display: block; margin-top: 3px; color: var(--muted); }
+.note-preview p { margin: 12px 0 0; font-family: var(--font-body); font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.search-hit .snippet { font-family: var(--font-body); }
+.empty button, .sidebar-empty button { color: var(--green); background: var(--surface-raised); border: 1px solid var(--separator); }
+.folder-tree summary { justify-content: flex-start; gap: 6px; }
+.folder-tree summary span { flex: 1; }
+.folder-chevron { flex: none; color: var(--muted); transition: transform 180ms ease; }
+.folder-tree[open] > summary .folder-chevron { transform: rotate(90deg); }
+.desktop-rail svg, .bottom-nav svg, .graph-tools svg { display: block; }
+.note-meta button, .tab-item > button:first-child, .context-menu button { display: inline-flex; align-items: center; gap: 7px; }
+.bottom-nav button { color: var(--muted); }
+.bottom-nav button.active { color: var(--green); }
+.bottom-nav button span { color: inherit; }
+.sidebar-resize-right { order: 0; }
+.tauri-titlebar { display: flex; flex: none; align-items: center; justify-content: space-between; width: 100%; height: 34px; padding-left: 14px; color: var(--muted); background: var(--surface); border-bottom: 1px solid var(--separator); user-select: none; -webkit-user-select: none; font: 11px var(--font-mono); letter-spacing: .16em; app-region: drag; }
+.tauri-titlebar span { flex: 1; height: 100%; display: flex; align-items: center; }
+.tauri-titlebar-controls { display: flex; height: 100%; app-region: no-drag; }
+.tauri-titlebar-controls button { display: grid; place-items: center; width: 46px; min-height: 34px; height: 34px; padding: 0; border: 0; color: var(--muted); }
+.tauri-titlebar-controls .titlebar-close:hover { color: var(--red); }
+
+@media (min-width: 900px) and (pointer: fine) {
+  .topbar { min-height: 42px; }
+  .desktop-rail { border-right-color: var(--separator); }
+  .desktop-rail button { border-radius: 8px; }
+  .desktop-rail button.active { background: var(--surface-raised); }
+  .desktop-sidebar, .desktop-right { border-color: var(--separator); }
+  .desktop-right { min-width: 210px; max-width: 440px; }
+  .desktop-content { background: var(--bg); }
+  .desktop-content .note-screen { background: var(--bg); }
+  .desktop-content .markdown-editor .cm-content { max-width: 760px; }
+  .tab-item { border-right-color: var(--separator); }
+  .launcher-layer .launcher-dismiss { background: color-mix(in srgb, var(--bg) 55%, transparent); backdrop-filter: blur(10px); }
+  .launcher { position: fixed; top: 50%; left: 50%; margin: 0; transform: translate(-50%, -50%); background: var(--surface-raised); border-radius: 12px; }
+}
+
+@media (max-width: 899px), (pointer: coarse) {
+  .graph-mobile > .topbar { position: absolute; z-index: 5; top: 0; left: 0; right: 0; background: var(--surface); }
+  .workspace:has(> .tauri-titlebar).graph-mobile > .topbar { top: 34px; }
+  .graph-mobile > .bottom-nav { position: absolute; z-index: 5; bottom: 0; left: 0; right: 0; }
+  .note-mobile .note-screen { margin-top: 8px; border-radius: 18px 18px 0 0; box-shadow: 0 -8px 28px var(--separator); }
+  .note-mobile .note-screen.view-enter { animation: note-rise 190ms ease-out both; }
+  .note-meta button { min-width: 44px; min-height: 44px; }
+}
+@keyframes note-rise { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .folder-chevron { transition: none; } .note-mobile .note-screen.view-enter { animation: none; } }
