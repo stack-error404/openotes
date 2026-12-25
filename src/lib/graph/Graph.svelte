@@ -48,6 +48,8 @@
   let rectLeft = 0;
   let rectTop = 0;
   let fitted = false;
+  /** Depois que a pessoa move ou aproxima, redimensionar não reenquadra mais. */
+  let userMoved = false;
 
   // Estado de gestos (toque / mouse) sem alocações por quadro.
   const pointers = new Map<number, Point>();
@@ -149,7 +151,7 @@
     canvas.height = Math.max(1, Math.round(viewH * dpr));
     ctx = canvas.getContext('2d', { alpha: false });
     ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (!fitted) fitToView();
+    if (!fitted || !userMoved) fitToView();
     dirty = true;
     schedule();
   }
@@ -381,6 +383,7 @@
     existing.y = p.y;
 
     if (pointers.size === 2) {
+      userMoved = true;
       const pair = getTwoPointers();
       if (!pair) return;
       const cx = (pair[0].x + pair[1].x) * 0.5;
@@ -415,6 +418,7 @@
         schedule();
       }
     } else if (panning) {
+      userMoved = true;
       const now = performance.now();
       const dx = p.x - panLastX;
       const dy = p.y - panLastY;
@@ -475,6 +479,7 @@
 
   function wheel(e: WheelEvent) {
     e.preventDefault();
+    userMoved = true;
     const px = e.offsetX;
     const py = e.offsetY;
     const baseScale = zoomActive ? zoomTargetScale : view.scale;
