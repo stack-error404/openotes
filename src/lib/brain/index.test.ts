@@ -56,6 +56,16 @@ describe('brainLayout', () => {
     expect(maxBackY).toBeGreaterThan(maxFrontY);
   });
 
+  it('tem sulcos, estrias e partículas dentro da forma', () => {
+    expect(brainLayout.sulci.length).toBeGreaterThan(8);
+    expect(brainLayout.striations.length).toBeGreaterThan(2);
+    expect(brainLayout.particles.length).toBeGreaterThan(300);
+    for (const line of [...brainLayout.sulci, ...brainLayout.striations, brainLayout.particles]) {
+      const inside = line.filter((p) => isPointInOutline(p)).length;
+      expect(inside / line.length).toBeGreaterThan(0.9);
+    }
+  });
+
   it('retorna mapa vazio para lista vazia', () => {
     const targets = brainLayout.targets([]);
     expect(targets.size).toBe(0);

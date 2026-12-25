@@ -1,4 +1,4 @@
-import type { GraphDisplay, GraphMode, Point } from './types';
+import type { BrainLayout, GraphDisplay, GraphMode, Point } from './types';
 import { DEFAULT_DISPLAY, type SimNode } from './simulation';
 
 export interface Viewport {
@@ -63,7 +63,11 @@ export interface DrawOptions {
   selectedIndex?: number;
   display?: GraphDisplay;
   mode?: GraphMode;
-  outline?: Point[];
+  brain?: BrainLayout;
+  /** 0 = sem cérebro (modo Livre), 1 = cheio; anima a transição. */
+  brainAlpha?: number;
+  /** Pasta cuja região acende sob o mouse. */
+  glowFolder?: string | null;
   fastGesture?: boolean;
   scratch?: RenderScratch;
   /** Ponto do meio de cada curva (x, y). */
@@ -95,6 +99,97 @@ function halo(cache: Map<string, HTMLCanvasElement>, color: string): HTMLCanvasE
 /** Espessura por tensão: frouxa, normal, esticada. */
 const WIDTHS = [1.25, 1, 0.65];
 
+/** Partículas somem conforme surgem notas reais. */
+export function particleCount(notes: number, available: number): number {
+  return Math.round(available * Math.max(0, 1 - notes / 150));
+}
+
+function trace(ctx: CanvasRenderingContext2D, points: Point[]): void {
+  ctx.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
+}
+
+function drawBrain(
+  ctx: CanvasRenderingContext2D,
+  brain: BrainLayout,
+  nodes: SimNode[],
+  colors: Colors,
+  o: { alpha: number; px: number; time: number; glow: string | null; halos: Map<string, HTMLCanvasElement> },
+): void {
+  ctx.save();
+
+  // Partículas decorativas (não são notas e não respondem a toque).
+  const particles = particleCount(nodes.length, brain.particles.length);
+  if (particles) {
+    const step = brain.particles.length / particles;
+    ctx.fillStyle = colors.node;
+    for (let group = 0; group < 3; group++) {
+      const twinkle = o.time ? 0.06 * Math.sin(o.time * 0.6 + group * 2.1) : 0;
+      ctx.globalAlpha = (0.2 + twinkle) * o.alpha;
+      ctx.beginPath();
+      for (let i = group; i < particles; i += 3) {
+        const p = brain.particles[Math.floor(i * step)];
+        const r = Math.max(5, 1.3 * o.px) * (1 + 0.3 * group);
+        ctx.moveTo(p.x + r, p.y);
+        ctx.arc(p.x, p.y, r, 0, TWO_PI);
+      }
+      ctx.fill();
+    }
+  }
+
+  // Região da pasta sob o mouse.
+  if (o.glow !== null) {
+    const sprite = halo(o.halos, colors.blue);
+    let cx = 0;
+    let cy = 0;
+    let count = 0;
+    ctx.save();
+    ctx.beginPath();
+    trace(ctx, brain.outline);
+    ctx.clip();
+    const members = nodes.filter((n) => n.folder === o.glow);
+    ctx.globalAlpha = Math.max(0.035, Math.min(0.3, 3 / members.length)) * o.alpha;
+    for (const n of members) {
+      ctx.drawImage(sprite, n.tx - 170, n.ty - 170, 340, 340);
+      cx += n.tx;
+      cy += n.ty;
+      count++;
+    }
+    ctx.restore();
+    if (count) {
+      ctx.globalAlpha = 0.75 * o.alpha;
+      ctx.fillStyle = colors.blue;
+      ctx.font = `${13 * o.px}px ${colors.mono}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(o.glow || 'raiz', cx / count, cy / count - 34 * o.px);
+    }
+  }
+
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = colors.muted;
+
+  ctx.lineWidth = o.px;
+  ctx.globalAlpha = 0.2 * o.alpha;
+  ctx.beginPath();
+  for (const line of brain.sulci) trace(ctx, line);
+  ctx.stroke();
+
+  ctx.globalAlpha = 0.3 * o.alpha;
+  ctx.beginPath();
+  for (const line of brain.striations) trace(ctx, line);
+  ctx.stroke();
+
+  ctx.lineWidth = 1.4 * o.px;
+  ctx.globalAlpha = 0.55 * o.alpha;
+  ctx.beginPath();
+  trace(ctx, brain.outline);
+  ctx.closePath();
+  ctx.stroke();
+  ctx.restore();
+}
+
 export function drawGraph(
   ctx: CanvasRenderingContext2D,
   nodes: SimNode[],
@@ -109,7 +204,8 @@ export function drawGraph(
   const selectedIndex = options.selectedIndex ?? -1;
   const display = options.display ?? DEFAULT_DISPLAY;
   const mode = options.mode ?? 'brain';
-  const outline = options.outline;
+  const brain = options.brain;
+  const brainAlpha = options.brainAlpha ?? (mode === 'brain' ? 1 : 0);
   const fastGesture = options.fastGesture ?? false;
   const scratch = options.scratch ?? createRenderScratch();
 
@@ -128,19 +224,15 @@ export function drawGraph(
   ctx.translate(w / 2 + view.x, h / 2 + view.y);
   ctx.scale(scale, scale);
 
-  // 0) Contorno discreto do cérebro no modo Cérebro (mantém a silhueta clara com poucas notas).
-  if (mode === 'brain' && outline && outline.length > 2) {
-    ctx.strokeStyle = colors.muted;
-    ctx.lineWidth = invScale;
-    ctx.globalAlpha = fastGesture ? 0.14 : nodes.length < 100 ? 0.34 : 0.2;
-    ctx.beginPath();
-    ctx.moveTo(outline[0].x, outline[0].y);
-    for (let i = 1; i < outline.length; i++) {
-      ctx.lineTo(outline[i].x, outline[i].y);
-    }
-    ctx.closePath();
-    ctx.stroke();
-    ctx.globalAlpha = 1;
+  // 0) Cérebro ao fundo: partículas, região acesa, sulcos e contorno.
+  if (brain && brainAlpha > 0.01) {
+    drawBrain(ctx, brain, nodes, colors, {
+      alpha: brainAlpha,
+      px: invScale,
+      time: options.time ?? 0,
+      glow: fastGesture ? null : options.glowFolder ?? null,
+      halos: scratch.halos,
+    });
   }
 
   // Posições desenhadas: em repouso, uma respiração quase imperceptível.

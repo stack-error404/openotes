@@ -86,6 +86,11 @@
   let statSince = 0;
   let benchFrame = 0;
 
+  // Transição Cérebro <-> Livre: o desenho esmaece e a câmera acompanha.
+  let brainAlpha = 1;
+  let followUntil = 0;
+  let glowFolder: string | null = null;
+
   // Interpolação suave do zoom por roda do mouse.
   let zoomActive = false;
   let zoomTargetScale = 1;
@@ -108,8 +113,9 @@
     raf = requestAnimationFrame(tick);
   }
 
-  function fitToView() {
-    if (!sim.nodes.length || !viewW || !viewH) return;
+  /** Enquadramento ideal para o modo atual. */
+  function computeFit(): { x: number; y: number; scale: number } | null {
+    if (!sim.nodes.length || !viewW || !viewH) return null;
     let minX = Infinity;
     let maxX = -Infinity;
     let minY = Infinity;
@@ -125,12 +131,16 @@
     }
     const width = Math.max(maxX - minX, 900);
     const height = Math.max(maxY - minY, 650);
-    view.scale = Math.min(viewW / width, viewH / height) * (mode === 'brain' ? 0.92 : 0.82);
-    view.x = -((minX + maxX) / 2) * view.scale;
-    view.y = -((minY + maxY) / 2) * view.scale;
-    zoomTargetScale = view.scale;
-    zoomTargetX = view.x;
-    zoomTargetY = view.y;
+    const scale = Math.min(viewW / width, viewH / height) * (mode === 'brain' ? 0.92 : 0.82);
+    return { scale, x: -((minX + maxX) / 2) * scale, y: -((minY + maxY) / 2) * scale };
+  }
+
+  function fitToView() {
+    const fit = computeFit();
+    if (!fit) return;
+    view.scale = zoomTargetScale = fit.scale;
+    view.x = zoomTargetX = fit.x;
+    view.y = zoomTargetY = fit.y;
     fitted = true;
   }
 
@@ -163,7 +173,9 @@
       selectedIndex,
       display,
       mode,
-      outline: brainLayout.outline,
+      brain: brainLayout,
+      brainAlpha,
+      glowFolder,
       fastGesture,
       scratch,
       ctrl: sim.ctrl,
@@ -248,6 +260,28 @@
       dirty = true;
     }
 
+    // Transição de modo.
+    const goal = mode === 'brain' ? 1 : 0;
+    if (brainAlpha !== goal) {
+      brainAlpha = reducedMotion ? goal : brainAlpha + (goal - brainAlpha) * (1 - Math.exp(-7 * dt));
+      if (Math.abs(goal - brainAlpha) < 0.01) brainAlpha = goal;
+      else animating = true;
+      dirty = true;
+    }
+    if (followUntil) {
+      const fit = computeFit();
+      if (fit && !userMoved && now < followUntil) {
+        const k = 1 - Math.exp(-4.5 * dt);
+        view.scale += (fit.scale - view.scale) * k;
+        view.x += (fit.x - view.x) * k;
+        view.y += (fit.y - view.y) * k;
+        animating = true;
+        dirty = true;
+      } else {
+        followUntil = 0;
+      }
+    }
+
     // 3) Física no Web Worker.
     if (bench) runBench();
     const moving = engine.step(dt);
@@ -314,6 +348,29 @@
     onhover?.(id && e ? { id, x: e.clientX, y: e.clientY } : null);
   }
 
+  /** Pasta cuja região está sob o ponteiro (só no Cérebro). */
+  function folderAt(p: Point | null): string | null {
+    if (!p || mode !== 'brain') return null;
+    const world = screenToWorld(p, view, viewW, viewH);
+    let folder: string | null = null;
+    let best = 130 * 130;
+    for (const n of sim.nodes) {
+      const d2 = (n.tx - world.x) ** 2 + (n.ty - world.y) ** 2;
+      if (d2 < best) {
+        best = d2;
+        folder = n.folder;
+      }
+    }
+    return folder;
+  }
+
+  function light(folder: string | null) {
+    if (folder === glowFolder) return;
+    glowFolder = folder;
+    dirty = true;
+    schedule();
+  }
+
   function down(e: PointerEvent) {
     updateRect();
     hover(null);
@@ -375,6 +432,7 @@
         updateRect();
         const i = nodeAt(pointerPos(e));
         hover(i === -1 ? null : sim.nodes[i].id, e);
+        light(folderAt(pointerPos(e)));
       }
       return;
     }
@@ -514,7 +572,13 @@
 
   $effect(() => {
     const next = mode;
-    untrack(() => engine.setMode(next));
+    untrack(() => {
+      if (next === sim.mode) return;
+      engine.setMode(next);
+      glowFolder = null;
+      userMoved = false;
+      followUntil = performance.now() + 2600;
+    });
     dirty = true;
     schedule();
   });
@@ -537,6 +601,7 @@
 
   onMount(() => {
     mounted = true;
+    brainAlpha = mode === 'brain' ? 1 : 0;
     lastReplay = replay;
 
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -600,7 +665,10 @@
   onpointermove={move}
   onpointerup={up}
   onpointercancel={up}
-  onpointerleave={() => hover(null)}
+  onpointerleave={() => {
+    hover(null);
+    light(null);
+  }}
   onwheel={wheel}
   aria-label="Gráfico de notas"
 ></canvas>

@@ -29,6 +29,12 @@ export interface Point {
 export interface BrainLayout {
   /** Contorno fechado da silhueta. */
   outline: Point[];
+  /** Sulcos internos (linhas abertas). */
+  sulci: Point[][];
+  /** Estrias do cerebelo. */
+  striations: Point[][];
+  /** Pontos decorativos dentro da forma, para quando há poucas notas. */
+  particles: Point[];
   /**
    * Ponto-alvo de cada nota (chave = id), dentro da silhueta.
    * Notas da mesma pasta ficam na mesma região. Determinístico.

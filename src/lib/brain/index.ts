@@ -1,49 +1,49 @@
 import type { BrainLayout, NoteNode, Point } from '../graph/types';
 
 /**
- * Pontos de controle da silhueta lateral do cérebro (frente à esquerda, y para baixo).
- * Ordem horária a partir do polo frontal (esquerda), subindo pelo lobo frontal,
- * parietal, descendo pelo occipital, entrando na incisura tentorial,
- * contornando o cerebelo, o tronco encefálico, o lobo temporal e voltando ao frontal.
+ * Silhueta lateral do cérebro (frente à esquerda, y para baixo): cérebro com giros,
+ * cerebelo, tronco fino e lobo temporal. As primeiras curvas formam a cúpula ondulada.
  */
 const RAW_CONTROL_POINTS: Point[] = [
-  // Polo frontal (frente à esquerda)
-  { x: -100, y: 8 },
-  { x: -96, y: -22 },
-  { x: -80, y: -48 },
-  // Lobo frontal superior
-  { x: -52, y: -66 },
-  { x: -16, y: -74 },
-  // Coroa parietal (topo)
-  { x: 22, y: -73 },
-  { x: 58, y: -62 },
-  // Lobo occipital (atrás à direita)
-  { x: 86, y: -40 },
-  { x: 100, y: -12 },
-  { x: 96, y: 14 },
-  { x: 76, y: 27 },
-  // Incisura entre occipital e cerebelo
-  { x: 52, y: 25 },
-  // Cerebelo (proeminência inferior direita)
-  { x: 64, y: 34 },
-  { x: 68, y: 50 },
-  { x: 54, y: 63 },
-  { x: 34, y: 62 },
-  // Base do cerebelo e tronco encefálico
-  { x: 20, y: 50 },
-  { x: 18, y: 74 },
-  { x: 11, y: 82 },
-  { x: 1, y: 79 },
-  { x: -2, y: 52 },
-  // Ponte / entrada sob o lobo temporal
-  { x: -12, y: 40 },
-  { x: -30, y: 44 },
-  // Lobo temporal (barriga inferior à esquerda do centro)
-  { x: -54, y: 41 },
-  { x: -72, y: 32 },
-  // Base orbital (curva sob o lobo frontal)
-  { x: -76, y: 23 },
-  { x: -92, y: 21 },
+  // Cúpula: frontal, parietal e occipital
+  [-90, 21], [-100, 1], [-97, -24], [-85, -45], [-65, -61], [-40, -71], [-12, -76],
+  [18, -75], [47, -68], [71, -55], [89, -36], [99, -14], [100, 7], [91, 21], [76, 26],
+  // Cerebelo
+  [73, 35], [72, 45], [63, 57], [48, 63], [34, 60], [24, 53],
+  // Tronco encefálico
+  [20, 62], [18, 80], [13, 89], [7, 87], [8, 68], [4, 51],
+  // Lobo temporal
+  [-10, 47], [-28, 49], [-48, 46], [-63, 37], [-70, 26], [-68, 18],
+  // Base do frontal
+  [-78, 22],
+].map(([x, y]) => ({ x, y }));
+
+/** Até este ponto de controle o contorno ganha as dobras (giros). */
+const GYRI_CONTROLS = 14;
+const GYRUS_LENGTH = 19;
+const GYRUS_DEPTH = 3.4;
+
+const RAW_SULCI: number[][][] = [
+  [[-68,17], [-52,13], [-34,10], [-14,3], [6,0], [24,-10], [36,-22]],
+  [[8,-73], [2,-60], [-8,-50], [-2,-38], [-12,-24], [-12,-10], [-18,-2]],
+  [[60,-58], [64,-46], [60,-36], [72,-28], [74,-16]],
+  [[-58,30], [-42,24], [-26,29], [-8,21], [10,23], [26,13], [42,9]],
+  [[-40,39], [-22,37], [-10,40], [6,34]],
+  [[-90,-12], [-76,-16], [-68,-28], [-52,-28], [-42,-40], [-26,-40]],
+  [[-78,-42], [-66,-44], [-58,-55], [-42,-55], [-34,-64]],
+  [[-86,6], [-70,0], [-60,-9], [-46,-6], [-34,-16], [-22,-20]],
+  [[24,-68], [22,-56], [34,-48], [30,-36], [42,-28], [54,-32]],
+  [[42,-62], [46,-50], [58,-46]],
+  [[58,-8], [72,-4], [80,6], [92,2]],
+  [[48,6], [58,14], [74,14]],
+  [[22,50], [28,37], [42,30], [58,29], [76,26]],
+];
+
+const RAW_STRIATIONS: number[][][] = [
+  [[28,42], [46,36], [70,33]],
+  [[25,49], [46,44], [72,40]],
+  [[31,55], [50,51], [71,47]],
+  [[40,60], [54,58], [66,53]],
 ];
 
 const SAMPLES_PER_SEGMENT = 8;
@@ -69,48 +69,65 @@ function catmullRomPoint(p0: Point, p1: Point, p2: Point, p3: Point, t: number):
   };
 }
 
-function buildOutline(controls: Point[], samplesPerSegment: number, targetWidth: number): Point[] {
-  const n = controls.length;
-  const raw: Point[] = [];
+/** Ondula a cúpula para fora e para dentro, formando os giros. */
+function addGyri(raw: Point[]): Point[] {
+  const end = GYRI_CONTROLS * SAMPLES_PER_SEGMENT;
+  let total = 0;
+  for (let i = 1; i <= end; i++) total += Math.hypot(raw[i].x - raw[i - 1].x, raw[i].y - raw[i - 1].y);
+  const count = Math.round(total / GYRUS_LENGTH);
 
-  for (let i = 0; i < n; i++) {
-    const p0 = controls[(i - 1 + n) % n];
-    const p1 = controls[i];
-    const p2 = controls[(i + 1) % n];
-    const p3 = controls[(i + 2) % n];
-    for (let s = 0; s < samplesPerSegment; s++) {
-      raw.push(catmullRomPoint(p0, p1, p2, p3, s / samplesPerSegment));
-    }
-  }
-
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minY = Infinity;
-  let maxY = -Infinity;
-  for (const p of raw) {
-    if (p.x < minX) minX = p.x;
-    if (p.x > maxX) maxX = p.x;
-    if (p.y < minY) minY = p.y;
-    if (p.y > maxY) maxY = p.y;
-  }
-
-  const cx = (minX + maxX) / 2;
-  const cy = (minY + maxY) / 2;
-  const scale = targetWidth / (maxX - minX);
-
-  const scaled: Point[] = raw.map((p) => ({
-    x: (p.x - cx) * scale,
-    y: (p.y - cy) * scale,
-  }));
-
-  // Fecha explicitamente o contorno.
-  if (scaled.length > 0) {
-    scaled.push({ x: scaled[0].x, y: scaled[0].y });
-  }
-  return scaled;
+  let travelled = 0;
+  return raw.map((p, i) => {
+    if (i === 0 || i >= end) return p;
+    travelled += Math.hypot(p.x - raw[i - 1].x, p.y - raw[i - 1].y);
+    const next = raw[i + 1];
+    const prev = raw[i - 1];
+    const tx = next.x - prev.x;
+    const ty = next.y - prev.y;
+    const len = Math.hypot(tx, ty) || 1;
+    const bump = GYRUS_DEPTH * (Math.abs(Math.sin((travelled / total) * count * Math.PI)) - 0.7);
+    return { x: p.x + (ty / len) * bump, y: p.y - (tx / len) * bump };
+  });
 }
 
-const OUTLINE: Point[] = buildOutline(RAW_CONTROL_POINTS, SAMPLES_PER_SEGMENT, TARGET_WIDTH);
+/** Curva aberta suave que passa por todos os pontos. */
+function smooth(points: Point[]): Point[] {
+  const out: Point[] = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const p0 = points[Math.max(0, i - 1)];
+    const p3 = points[Math.min(points.length - 1, i + 2)];
+    for (let s = 0; s < 6; s++) out.push(catmullRomPoint(p0, points[i], points[i + 1], p3, s / 6));
+  }
+  out.push(points[points.length - 1]);
+  return out;
+}
+
+function buildShape() {
+  const n = RAW_CONTROL_POINTS.length;
+  let raw: Point[] = [];
+  for (let i = 0; i < n; i++) {
+    const p0 = RAW_CONTROL_POINTS[(i - 1 + n) % n];
+    const p1 = RAW_CONTROL_POINTS[i];
+    const p2 = RAW_CONTROL_POINTS[(i + 1) % n];
+    const p3 = RAW_CONTROL_POINTS[(i + 2) % n];
+    for (let s = 0; s < SAMPLES_PER_SEGMENT; s++) {
+      raw.push(catmullRomPoint(p0, p1, p2, p3, s / SAMPLES_PER_SEGMENT));
+    }
+  }
+  raw = addGyri(raw);
+
+  const { minX, maxX, minY, maxY } = computeBounds(raw);
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  const scale = TARGET_WIDTH / (maxX - minX);
+  const place = (p: Point): Point => ({ x: (p.x - cx) * scale, y: (p.y - cy) * scale });
+  const lines = (source: number[][][]) => source.map((l) => smooth(l.map(([x, y]) => ({ x, y }))).map(place));
+
+  const outline = raw.map(place);
+  // Fecha explicitamente o contorno.
+  outline.push({ x: outline[0].x, y: outline[0].y });
+  return { outline, sulci: lines(RAW_SULCI), striations: lines(RAW_STRIATIONS) };
+}
 
 function computeBounds(points: Point[]) {
   let minX = Infinity;
@@ -126,6 +143,8 @@ function computeBounds(points: Point[]) {
   return { minX, maxX, minY, maxY, width: maxX - minX, height: maxY - minY };
 }
 
+const SHAPE = buildShape();
+const OUTLINE: Point[] = SHAPE.outline;
 const BOUNDS = computeBounds(OUTLINE);
 
 /** Teste ponto-em-polígono por ray casting. */
@@ -256,12 +275,12 @@ function sampleInteriorPoints(count: number): Point[] {
  * Ordem: frontal, parietal, occipital, temporal, cerebelo, centro/límbico.
  */
 const ANATOMICAL_ANCHORS: Point[] = [
-  { x: -660, y: -140 }, // lobo frontal
-  { x: 40, y: -470 }, // lobo parietal (topo)
-  { x: 690, y: -140 }, // lobo occipital (atrás)
-  { x: -400, y: 210 }, // lobo temporal (inferior esquerda)
-  { x: 470, y: 390 }, // cerebelo / base posterior
-  { x: 40, y: -20 }, // região central / límbica
+  { x: -620, y: -230 }, // lobo frontal
+  { x: 180, y: -520 }, // lobo parietal (topo)
+  { x: 720, y: -130 }, // lobo occipital (atrás)
+  { x: -330, y: 250 }, // lobo temporal (inferior esquerda)
+  { x: 460, y: 380 }, // cerebelo
+  { x: 0, y: -160 }, // região central
 ];
 
 function distSq(a: Point, b: Point): number {
@@ -449,5 +468,8 @@ function computeTargets(nodes: NoteNode[]): Map<string, Point> {
 
 export const brainLayout: BrainLayout = {
   outline: OUTLINE,
+  sulci: SHAPE.sulci,
+  striations: SHAPE.striations,
+  particles: sampleInteriorPoints(450),
   targets: computeTargets,
 };
