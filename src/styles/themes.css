@@ -49,3 +49,7 @@
   --edge: rgba(20, 23, 26, 0.18);
   --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
 }
+
+/* Controles nativos (rolagem, listas) acompanham o tema. */
+:root, [data-theme="neon"], [data-theme="hermes"] { color-scheme: dark; }
+[data-theme="light"] { color-scheme: light; }
