@@ -69,3 +69,27 @@ Codex: `src/App.svelte`, `src/lib/components/`, `src/lib/editor/`, `src/styles/a
 
 ## Etapa 6: layout de PC no estilo Obsidian (ATUAL)
 Só em telas largas (>= 900px e ponteiro fino); o layout do celular não muda.
+
+## Refino visual (etapas R1 a R4)
+Não mudar formato das notas, sincronização nem atalhos. Commits só locais; push só com aprovação do usuário.
+Pontos do gráfico: cinza por padrão; cor só vem de filtros/grupos (azul na seleção).
+Metas: 60 fps com 1.000 notas e 2.000 links; respeitar "reduzir movimento"; temas Neon, Hermes e Claro.
+
+R1 a R3 (gráfico), um único agente (Claude): `src/lib/graph/`, `src/lib/brain/`, `src/lib/sample/`,
+`src/lib/components/GraphPanel.svelte` e, em `src/App.svelte`, apenas o bloco do modo demonstração.
+
+R4 (interface), Codex, branch `etapa4-interface`: resto de `src/App.svelte`, demais componentes,
+`src/lib/editor/`, `src/styles/`, `src-tauri/`.
+- Ícones Lucide com dica ao passar o mouse, no lugar de caracteres.
+- Menos bordas; superfícies #000, #0A0A0A, #111 (em variáveis por tema); neon só no ativo.
+- Fonte mono nos menus; Inter (embutida, funciona offline) no texto das notas.
+- Barra de título própria no Windows (Tauri), nada muda no navegador.
+- Gráfico ocupa o máximo; painel Detalhes fechado sem nota aberta.
+- Painéis redimensionáveis, abrir/fechar em 150 a 220 ms.
+- Ctrl+P centralizada com fundo desfocado.
+- Prévia da nota ao passar o mouse em nó ou [[link]].
+- Telas vazias com uma ação clara.
+- iPhone: gráfico em tela cheia, nota em painel que sobe de baixo, toques >= 44 px, áreas seguras.
+
+Contrato da prévia: `Graph.svelte` chama a prop opcional `onhover?(alvo: { id: string; x: number; y: number } | null)`,
+com x/y em pixels da janela (clientX/clientY). O R1 implementa; o R4 só consome.
