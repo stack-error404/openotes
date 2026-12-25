@@ -2,7 +2,7 @@
   import { fly } from 'svelte/transition';
   import { motionDuration } from './motion';
   import type { GraphSettings } from '../graph/settings';
-  import { resetSettings } from '../graph/settings';
+  import { defaultSettings, resetSettings } from '../graph/settings';
 
   let { settings = $bindable(), replay = $bindable(0) }: { settings: GraphSettings; replay: number } = $props();
   let open = $state(false);
@@ -14,6 +14,10 @@
   }
   function updateDisplay(key: keyof GraphSettings['display'], value: number) {
     settings = { ...settings, display: { ...settings.display, [key]: value } };
+  }
+  function resetDisplay() {
+    const { elasticity, curvature, damping, brightness, repelForce } = defaultSettings.display;
+    return { ...settings.display, elasticity, curvature, damping, brightness, repelForce };
   }
   function addGroup() {
     if (!newQuery.trim()) return;
@@ -64,6 +68,14 @@
         <label>Tamanho dos pontos <output>{settings.display.nodeSize.toFixed(1)}</output><input type="range" min="0.5" max="3" step="0.1" value={settings.display.nodeSize} oninput={(event) => updateDisplay('nodeSize', Number(event.currentTarget.value))} /></label>
         <label>Espessura dos links <output>{settings.display.linkWidth.toFixed(1)}</output><input type="range" min="0.5" max="3" step="0.1" value={settings.display.linkWidth} oninput={(event) => updateDisplay('linkWidth', Number(event.currentTarget.value))} /></label>
         <label>Zoom dos rótulos <output>{settings.display.labelZoom.toFixed(1)}</output><input type="range" min="0.2" max="2" step="0.1" value={settings.display.labelZoom} oninput={(event) => updateDisplay('labelZoom', Number(event.currentTarget.value))} /></label>
+      </details>
+      <details>
+        <summary>Física</summary>
+        <label>Elasticidade <output>{settings.display.elasticity.toFixed(1)}</output><input type="range" min="0.3" max="2.5" step="0.1" value={settings.display.elasticity} oninput={(event) => updateDisplay('elasticity', Number(event.currentTarget.value))} /></label>
+        <label>Curvatura <output>{settings.display.curvature.toFixed(1)}</output><input type="range" min="0" max="3" step="0.1" value={settings.display.curvature} oninput={(event) => updateDisplay('curvature', Number(event.currentTarget.value))} /></label>
+        <label>Amortecimento <output>{settings.display.damping.toFixed(1)}</output><input type="range" min="0.3" max="2.5" step="0.1" value={settings.display.damping} oninput={(event) => updateDisplay('damping', Number(event.currentTarget.value))} /></label>
+        <label>Brilho <output>{settings.display.brightness.toFixed(1)}</output><input type="range" min="0" max="2" step="0.1" value={settings.display.brightness} oninput={(event) => updateDisplay('brightness', Number(event.currentTarget.value))} /></label>
+        <button onclick={() => settings = { ...settings, display: resetDisplay() }}>Restaurar física padrão</button>
       </details>
       <details>
         <summary>Forças</summary>

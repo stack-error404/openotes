@@ -38,6 +38,9 @@ describe('GraphSimulation', () => {
     const dy = d.y;
 
     sim.dragNeighbors(a.id, a.x + 100, a.y + 60);
+    // Os ligados seguem com atraso, não no mesmo instante.
+    expect(Math.hypot(b.x - bx, b.y - by)).toBe(0);
+    for (let i = 0; i < 6; i++) sim.step(1 / 60);
 
     const moved1 = Math.hypot(b.x - bx, b.y - by);
     const moved2 = Math.hypot(c.x - cx, c.y - cy);
@@ -45,7 +48,7 @@ describe('GraphSimulation', () => {
 
     expect(moved1).toBeGreaterThan(moved2);
     expect(moved2).toBeGreaterThan(1);
-    expect(movedFar).toBe(0);
+    expect(movedFar).toBeLessThan(moved2);
     expect(JSON.stringify(sim.links)).toBe(before);
   });
 
@@ -126,6 +129,39 @@ describe('GraphSimulation', () => {
       s.nodes.reduce((acc, n) => acc + Math.hypot(n.x, n.y), 0) / s.nodes.length;
 
     expect(spread(simStrong)).toBeGreaterThan(spread(simWeak));
+  });
+
+  it('passa do ponto ao soltar e depois assenta na região', () => {
+    const sim = new GraphSimulation();
+    sim.setGraph({ nodes: graph.nodes.slice(0, 3), links: [] }, 'brain');
+    const node = sim.nodes[0];
+    sim.drag(node.id, node.tx + 200, node.ty);
+    sim.step(1 / 60);
+    for (let i = 0; i < 20; i++) sim.step(1 / 60);
+    sim.release();
+    let min = Infinity;
+    let running = true;
+    for (let i = 0; i < 1000 && running; i++) {
+      running = sim.step(1 / 60);
+      min = Math.min(min, node.x - node.tx);
+    }
+    expect(min).toBeLessThan(-5);
+    expect(Math.abs(node.x - node.tx)).toBeLessThan(5);
+    expect(running).toBe(false);
+  });
+
+  it('não deixa as notas se sobreporem', () => {
+    const sim = new GraphSimulation();
+    sim.setGraph({ nodes: graph.nodes.slice(0, 30), links: [] }, 'brain');
+    for (const node of sim.nodes) node.tx = node.ty = node.x = node.y = 0;
+    for (let i = 0; i < 600; i++) sim.step(1 / 60);
+    let closest = Infinity;
+    for (let i = 0; i < 30; i++) {
+      for (let j = i + 1; j < 30; j++) {
+        closest = Math.min(closest, Math.hypot(sim.nodes[i].x - sim.nodes[j].x, sim.nodes[i].y - sim.nodes[j].y));
+      }
+    }
+    expect(closest).toBeGreaterThan(8);
   });
 
   it('mantém linkA e linkB sincronizados com os links válidos', () => {

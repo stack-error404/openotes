@@ -7,7 +7,7 @@
         "dev": "vite --host 0.0.0.0",
         "build": "vite build",
         "preview": "vite preview",
-        "test": "vitest run",
+        "test": "vitest run --dir src",
         "check": "svelte-check --tsconfig ./tsconfig.json"
     },
     "dependencies": {

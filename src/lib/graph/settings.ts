@@ -4,7 +4,7 @@ export interface GraphSettings { filters: GraphFilters; groups: GraphGroup[]; di
 export const defaultSettings: GraphSettings = {
   filters: { query: '', showTags: true, showAttachments: true, existingOnly: false, showOrphans: true },
   groups: [],
-  display: { nodeSize: 1, linkWidth: 1, labelZoom: 1, centerForce: 1, repelForce: 1, linkForce: 1, linkDistance: 1 },
+  display: { nodeSize: 1, linkWidth: 1, labelZoom: 1, centerForce: 1, repelForce: 1, linkForce: 1, linkDistance: 1, elasticity: 1, curvature: 1, damping: 1, brightness: 1 },
 };
 const KEY = 'openotes.graph.settings.v1';
 const freshDefaults = (): GraphSettings => ({

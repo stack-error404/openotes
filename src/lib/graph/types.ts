@@ -71,6 +71,11 @@ export interface GraphDisplay {
   repelForce: number;
   linkForce: number;
   linkDistance: number;
+  /** Física e aparência; multiplicadores, 1 = padrão. */
+  elasticity: number;
+  curvature: number;
+  damping: number;
+  brightness: number;
 }
 
 /**
