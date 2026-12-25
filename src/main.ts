@@ -1,6 +1,12 @@
 import { mount } from 'svelte';
 import App from './App.svelte';
 import '@fontsource-variable/inter';
+import '@fontsource-variable/space-grotesk';
+import '@fontsource-variable/jetbrains-mono';
+import '@fontsource-variable/lora';
+import '@fontsource-variable/nunito';
+import '@fontsource/atkinson-hyperlegible/400.css';
+import '@fontsource/atkinson-hyperlegible/700.css';
 import './styles/themes.css';
 import './styles/app.css';
 mount(App,{target:document.getElementById('app')!});

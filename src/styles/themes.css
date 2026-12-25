@@ -144,3 +144,11 @@
 /* Controles nativos (rolagem, listas) acompanham o tema. */
 :root, [data-theme] { color-scheme: dark; }
 [data-theme="light"], [data-theme="paper"], [data-theme="bone"] { color-scheme: light; }
+
+/* Fonte escolhida em Aparência: vale para menus, notas e gráfico. "Padrão" não define nada. */
+:root[data-font="inter"] { --font-body: 'Inter Variable', sans-serif; --font-mono: 'Inter Variable', sans-serif; }
+:root[data-font="space"] { --font-body: 'Space Grotesk Variable', sans-serif; --font-mono: 'Space Grotesk Variable', sans-serif; }
+:root[data-font="mono"] { --font-body: 'JetBrains Mono Variable', ui-monospace, monospace; --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace; }
+:root[data-font="serif"] { --font-body: 'Lora Variable', Georgia, serif; --font-mono: 'Lora Variable', Georgia, serif; }
+:root[data-font="nunito"] { --font-body: 'Nunito Variable', sans-serif; --font-mono: 'Nunito Variable', sans-serif; }
+:root[data-font="legivel"] { --font-body: 'Atkinson Hyperlegible', sans-serif; --font-mono: 'Atkinson Hyperlegible', sans-serif; }

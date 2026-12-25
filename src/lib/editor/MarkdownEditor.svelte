@@ -101,10 +101,10 @@
           }),
           EditorView.theme({
             '&': { height: '100%', fontSize: '16px', color: 'var(--fg)', backgroundColor: 'var(--bg)' },
-            '.cm-content': { fontFamily: 'var(--font-body)', minHeight: '100%', padding: '16px' },
+            '.cm-content': { fontFamily: 'var(--font-body)', minHeight: '100%', padding: '16px', caretColor: 'var(--green)' },
             '.cm-scroller': { overflow: 'auto', fontFamily: 'var(--font-mono)' },
             '.cm-gutters': { backgroundColor: 'var(--bg)', color: 'var(--muted)', border: 'none' },
-            '.cm-cursor': { borderLeftColor: 'var(--green)' },
+            '.cm-cursor': { borderLeftColor: 'var(--green)', borderLeftWidth: '2px' },
             '&.cm-focused': { outline: 'none' },
             '.cm-selectionBackground': { backgroundColor: 'var(--edge) !important' },
             '.cm-tooltip': { backgroundColor: 'var(--bg)', color: 'var(--fg)', border: '1px solid var(--edge)' },

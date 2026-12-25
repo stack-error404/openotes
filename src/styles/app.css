@@ -301,3 +301,6 @@ input { background: var(--surface-raised); border-color: var(--separator); }
 
 /* Nomes longos de tema não podem alargar o topo no celular. */
 @media (max-width: 600px) { .topbar select { max-width: 104px; text-overflow: ellipsis; } }
+
+/* Cursor de digitação na cor principal do tema. */
+input, textarea, [contenteditable='true'] { caret-color: var(--green); }

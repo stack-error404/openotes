@@ -9,6 +9,7 @@
   import AttachmentList from './lib/components/AttachmentList.svelte';
   import SearchResult from './lib/components/SearchResult.svelte';
   import NotePreview from './lib/components/NotePreview.svelte';
+  import Appearance from './lib/components/Appearance.svelte';
   import WindowsTitleBar from './lib/components/WindowsTitleBar.svelte';
   import { motionDuration } from './lib/components/motion';
   import MarkdownEditor from './lib/editor/MarkdownEditor.svelte';
@@ -68,6 +69,22 @@
     ['void', 'Void · Lima'], ['midnight', 'Midnight · Índigo'], ['abyss', 'Abyss · Ciano'],
     ['graphite', 'Graphite · Mono'], ['paper', 'Paper · Azul'], ['bone', 'Bone · Âmbar'],
   ];
+  const FONTS = [
+    ['padrao', 'Padrão'], ['inter', 'Inter'], ['space', 'Space Grotesk'], ['mono', 'JetBrains Mono'],
+    ['serif', 'Lora (serifada)'], ['nunito', 'Nunito (arredondada)'], ['legivel', 'Atkinson (mais legível)'],
+  ];
+  const initialFont = savedFont();
+  let font = $state(initialFont);
+  applyFont(initialFont);
+
+  function savedFont(): string {
+    let saved: string | null = null;
+    try { saved = localStorage.getItem('openotes.font'); } catch { /* sem armazenamento */ }
+    return FONTS.some(([id]) => id === saved) ? saved! : 'padrao';
+  }
+  function applyFont(id: string) {
+    document.documentElement.dataset.font = id;
+  }
   // O tema escolhido é lembrado neste aparelho.
   const initialTheme = savedTheme();
   let theme = $state(initialTheme);
@@ -571,10 +588,15 @@
     } catch { message = 'Arquivo JSON inválido ou importação interrompida.'; }
     importInput.value = '';
   }
-  function setTheme(event: Event) {
-    theme = (event.currentTarget as HTMLSelectElement).value;
-    applyTheme(theme);
-    try { localStorage.setItem('openotes.theme', theme); } catch { /* sem armazenamento */ }
+  function setTheme(id: string) {
+    theme = id;
+    applyTheme(id);
+    try { localStorage.setItem('openotes.theme', id); } catch { /* sem armazenamento */ }
+  }
+  function setFont(id: string) {
+    font = id;
+    applyFont(id);
+    try { localStorage.setItem('openotes.font', id); } catch { /* sem armazenamento */ }
   }
   async function syncNow() {
     await flush();
@@ -623,7 +645,7 @@
         <button onclick={() => mode = mode === 'brain' ? 'free' : 'brain'}>{mode === 'brain' ? 'CÉREBRO' : 'LIVRE'}</button>
         <GraphPanel bind:settings bind:replay />
       {/if}
-      <select aria-label="Tema" value={theme} onchange={setTheme}>{#each THEMES as [id, name]}<option value={id}>{name}</option>{/each}</select>
+      <Appearance themes={THEMES} fonts={FONTS} {theme} {font} ontheme={setTheme} onfont={setFont} />
       <AccountPanel status={syncStatus} onSignIn={(email, password) => syncClient.signIn(email, password)} onSignUp={(email, password) => syncClient.signUp(email, password)} onSignOut={() => syncClient.signOut()} onSyncNow={syncNow} />
     </div>
   </header>
