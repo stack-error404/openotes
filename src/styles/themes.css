@@ -1,6 +1,11 @@
 :root,
 [data-theme="neon"] {
   --bg: #000000;
+  --surface: #0A0A0A;
+  --surface-raised: #111111;
+  --surface-hover: #181818;
+  --separator: rgba(230, 230, 230, 0.09);
+  --font-body: 'Inter Variable', sans-serif;
   --fg: #E6E6E6;
   --node: #8A939E;
   --green: #39FF88;
@@ -13,6 +18,11 @@
 
 [data-theme="hermes"] {
   --bg: #0E2326;
+  --surface: #132a2d;
+  --surface-raised: #1a3336;
+  --surface-hover: #234144;
+  --separator: rgba(242, 232, 213, 0.1);
+  --font-body: 'Inter Variable', sans-serif;
   --fg: #F2E8D5;
   --node: #99A9A9;
   --green: #6FD1A3;
@@ -25,6 +35,11 @@
 
 [data-theme="light"] {
   --bg: #F7F7F5;
+  --surface: #ffffff;
+  --surface-raised: #ecefeb;
+  --surface-hover: #e2e8e2;
+  --separator: rgba(20, 23, 26, 0.1);
+  --font-body: 'Inter Variable', sans-serif;
   --fg: #14171A;
   --node: #6E7781;
   --green: #0E8A48;
@@ -34,3 +49,7 @@
   --edge: rgba(20, 23, 26, 0.18);
   --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
 }
+
+/* Controles nativos (rolagem, listas) acompanham o tema. */
+:root, [data-theme="neon"], [data-theme="hermes"] { color-scheme: dark; }
+[data-theme="light"] { color-scheme: light; }

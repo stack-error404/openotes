@@ -8,10 +8,11 @@
   import { tags } from '@lezer/highlight';
   import { autocompletion, type CompletionContext } from '@codemirror/autocomplete';
 
-  let { body = $bindable(), titles, onlink, desktop = false }: {
+  let { body = $bindable(), titles, onlink, onhover, desktop = false }: {
     body: string;
     titles: string[];
     onlink: (title: string, newTab?: boolean) => void;
+    onhover?: (title: string | null, x: number, y: number) => void;
     desktop?: boolean;
   } = $props();
   let host: HTMLDivElement;
@@ -57,6 +58,19 @@
     };
   }
 
+  function linkAt(editor: EditorView, x: number, y: number): string | null {
+    const position = editor.posAtCoords({ x, y });
+    if (position === null) return null;
+    const line = editor.state.doc.lineAt(position);
+    const offset = position - line.from;
+    const re = /\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g;
+    for (const match of line.text.matchAll(re)) {
+      const start = match.index ?? 0;
+      if (offset >= start && offset <= start + match[0].length) return match[1].split('#')[0].trim();
+    }
+    return null;
+  }
+
   onMount(() => {
     view = new EditorView({
       parent: host,
@@ -75,24 +89,19 @@
           }),
           EditorView.domEventHandlers({
             click: (event, editor) => {
-              const position = editor.posAtCoords({ x: event.clientX, y: event.clientY });
-              if (position === null) return false;
-              const line = editor.state.doc.lineAt(position);
-              const offset = position - line.from;
-              const re = /\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g;
-              for (const match of line.text.matchAll(re)) {
-                const start = match.index ?? 0;
-                if (offset >= start && offset <= start + match[0].length) {
-                  onlink(match[1].trim(), event.ctrlKey || event.metaKey);
-                  return true;
-                }
-              }
+              const title = linkAt(editor, event.clientX, event.clientY);
+              if (title) { onlink(title, event.ctrlKey || event.metaKey); return true; }
               return false;
             },
+            mousemove: (event, editor) => {
+              if (onhover) onhover(linkAt(editor, event.clientX, event.clientY), event.clientX, event.clientY);
+              return false;
+            },
+            mouseleave: () => { onhover?.(null, 0, 0); return false; },
           }),
           EditorView.theme({
             '&': { height: '100%', fontSize: '16px', color: 'var(--fg)', backgroundColor: 'var(--bg)' },
-            '.cm-content': { fontFamily: 'var(--font-mono)', minHeight: '100%', padding: '16px' },
+            '.cm-content': { fontFamily: 'var(--font-body)', minHeight: '100%', padding: '16px' },
             '.cm-scroller': { overflow: 'auto', fontFamily: 'var(--font-mono)' },
             '.cm-gutters': { backgroundColor: 'var(--bg)', color: 'var(--muted)', border: 'none' },
             '.cm-cursor': { borderLeftColor: 'var(--green)' },

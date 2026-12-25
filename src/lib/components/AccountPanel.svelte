@@ -1,5 +1,6 @@
 <script lang="ts">
   import { fly } from 'svelte/transition';
+  import { X } from '@lucide/svelte';
   import { motionDuration } from './motion';
   import type { SyncStatus } from '../sync/types';
 
@@ -79,7 +80,7 @@
   </button>
   {#if open}
     <aside class="account-panel" aria-label="Conta e sincronização" in:fly={{ x: 8, duration: motionDuration(), opacity: 0 }} out:fly={{ x: 8, duration: motionDuration(), opacity: 0 }}>
-      <header><strong>CONTA / SINCRONIZAÇÃO</strong><button aria-label="Fechar painel de conta" onclick={() => open = false}>×</button></header>
+      <header><strong>CONTA / SINCRONIZAÇÃO</strong><button title="Fechar" aria-label="Fechar painel de conta" onclick={() => open = false}><X size={17} /></button></header>
       <div class="account-content">
         <p class="sync-summary">{labels[status.state]} · {status.pending} pendente{status.pending === 1 ? '' : 's'} · {status.conflicts} conflito{status.conflicts === 1 ? '' : 's'}</p>
         {#if status.email}<p class="account-email">{status.email}</p>{/if}

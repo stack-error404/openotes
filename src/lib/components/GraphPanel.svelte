@@ -1,5 +1,6 @@
 <script lang="ts">
   import { fly } from 'svelte/transition';
+  import { Settings, Sparkles, X } from '@lucide/svelte';
   import { motionDuration } from './motion';
   import type { GraphSettings } from '../graph/settings';
   import { defaultSettings, resetSettings } from '../graph/settings';
@@ -33,12 +34,12 @@
 </script>
 
 <div class="graph-tools">
-  <button aria-label="Repetir animação" title="Repetir animação" onclick={() => replay += 1}>✦</button>
-  <button aria-label="Configurações do gráfico" title="Configurações do gráfico" aria-expanded={open} onclick={() => open = !open}>⚙</button>
+  <button aria-label="Repetir animação" title="Repetir animação" onclick={() => replay += 1}><Sparkles size={18} /></button>
+  <button aria-label="Configurações do gráfico" title="Configurações do gráfico" aria-expanded={open} onclick={() => open = !open}><Settings size={18} /></button>
 </div>
 {#if open}
   <aside class="panel" aria-label="Configurações do gráfico" in:fly={{ x: 8, duration: motionDuration(), opacity: 0 }} out:fly={{ x: 8, duration: motionDuration(), opacity: 0 }}>
-    <header><strong>GRÁFICO / CONFIGURAÇÕES</strong><button aria-label="Fechar configurações" onclick={() => open = false}>×</button></header>
+    <header><strong>GRÁFICO / CONFIGURAÇÕES</strong><button aria-label="Fechar configurações" onclick={() => open = false}><X size={16} /></button></header>
     <div class="scroll">
       <details open>
         <summary>Filtros</summary>
