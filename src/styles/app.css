@@ -298,3 +298,6 @@ input { background: var(--surface-raised); border-color: var(--separator); }
 }
 @keyframes note-rise { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: translateY(0); } }
 @media (prefers-reduced-motion: reduce) { .folder-chevron { transition: none; } .note-mobile .note-screen.view-enter { animation: none; } }
+
+/* Nomes longos de tema não podem alargar o topo no celular. */
+@media (max-width: 600px) { .topbar select { max-width: 104px; text-overflow: ellipsis; } }

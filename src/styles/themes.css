@@ -1,3 +1,8 @@
+:root {
+  --font-body: 'Inter Variable', sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+}
+
 :root,
 [data-theme="neon"] {
   --bg: #000000;
@@ -50,6 +55,92 @@
   --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
 }
 
+/* Paletas trazidas do app controle de gastos (Livro Caixa). */
+[data-theme="void"] {
+  --bg: #050608;
+  --surface: #0a0c10;
+  --surface-raised: #0e1117;
+  --surface-hover: #141922;
+  --separator: rgba(255, 255, 255, 0.08);
+  --fg: #f3f6f8;
+  --node: #8b93a6;
+  --green: #c9ff4a;
+  --blue: #7b8cff;
+  --red: #ff6b8a;
+  --muted: #8b93a6;
+  --edge: rgba(255, 255, 255, 0.22);
+}
+[data-theme="midnight"] {
+  --bg: #070911;
+  --surface: #0c0f1a;
+  --surface-raised: #111524;
+  --surface-hover: #181e31;
+  --separator: rgba(160, 175, 255, 0.1);
+  --fg: #eef0ff;
+  --node: #9097bd;
+  --green: #b9a7ff;
+  --blue: #7d9bff;
+  --red: #ff7e9d;
+  --muted: #9097bd;
+  --edge: rgba(160, 175, 255, 0.24);
+}
+[data-theme="abyss"] {
+  --bg: #04090b;
+  --surface: #081114;
+  --surface-raised: #0b171b;
+  --surface-hover: #102127;
+  --separator: rgba(120, 255, 235, 0.09);
+  --fg: #e9fffb;
+  --node: #82a9a8;
+  --green: #3df2d0;
+  --blue: #5aa8ff;
+  --red: #ff7197;
+  --muted: #82a9a8;
+  --edge: rgba(120, 255, 235, 0.22);
+}
+[data-theme="graphite"] {
+  --bg: #09090a;
+  --surface: #101012;
+  --surface-raised: #151518;
+  --surface-hover: #1d1d22;
+  --separator: rgba(255, 255, 255, 0.08);
+  --fg: #f5f5f4;
+  --node: #9a9aa2;
+  --green: #f4f4f2;
+  --blue: #cfe0ff;
+  --red: #ff8a9b;
+  --muted: #9a9aa2;
+  --edge: rgba(255, 255, 255, 0.22);
+}
+[data-theme="paper"] {
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --surface-raised: #f8f9fb;
+  --surface-hover: #eef0f4;
+  --separator: rgba(12, 18, 32, 0.1);
+  --fg: #0c111b;
+  --node: #5d6577;
+  --green: #3b5bff;
+  --blue: #0f8f8a;
+  --red: #cf2f4d;
+  --muted: #5d6577;
+  --edge: rgba(12, 18, 32, 0.2);
+}
+[data-theme="bone"] {
+  --bg: #f3f0e9;
+  --surface: #fbf9f4;
+  --surface-raised: #f7f3eb;
+  --surface-hover: #ece6da;
+  --separator: rgba(46, 36, 20, 0.12);
+  --fg: #17130c;
+  --node: #6d6353;
+  --green: #b45309;
+  --blue: #0e7490;
+  --red: #c0344f;
+  --muted: #6d6353;
+  --edge: rgba(46, 36, 20, 0.22);
+}
+
 /* Controles nativos (rolagem, listas) acompanham o tema. */
-:root, [data-theme="neon"], [data-theme="hermes"] { color-scheme: dark; }
-[data-theme="light"] { color-scheme: light; }
+:root, [data-theme] { color-scheme: dark; }
+[data-theme="light"], [data-theme="paper"], [data-theme="bone"] { color-scheme: light; }

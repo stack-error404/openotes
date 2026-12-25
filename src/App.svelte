@@ -63,7 +63,27 @@
     sort(root);
     return root;
   }
-  let theme = $state('neon');
+  const THEMES = [
+    ['neon', 'Neon'], ['hermes', 'Hermes'], ['light', 'Claro'],
+    ['void', 'Void · Lima'], ['midnight', 'Midnight · Índigo'], ['abyss', 'Abyss · Ciano'],
+    ['graphite', 'Graphite · Mono'], ['paper', 'Paper · Azul'], ['bone', 'Bone · Âmbar'],
+  ];
+  // O tema escolhido é lembrado neste aparelho.
+  const initialTheme = savedTheme();
+  let theme = $state(initialTheme);
+  applyTheme(initialTheme);
+
+  function savedTheme(): string {
+    let saved: string | null = null;
+    try { saved = localStorage.getItem('openotes.theme'); } catch { /* sem armazenamento */ }
+    return THEMES.some(([id]) => id === saved) ? saved! : 'neon';
+  }
+  function applyTheme(id: string) {
+    document.documentElement.dataset.theme = id;
+    // Barra de status do celular acompanha o fundo do tema.
+    const background = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+    if (background) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', background);
+  }
   let mode = $state<GraphMode>('brain');
   let settings = $state(loadSettings());
   let replay = $state(0);
@@ -553,7 +573,8 @@
   }
   function setTheme(event: Event) {
     theme = (event.currentTarget as HTMLSelectElement).value;
-    document.documentElement.dataset.theme = theme;
+    applyTheme(theme);
+    try { localStorage.setItem('openotes.theme', theme); } catch { /* sem armazenamento */ }
   }
   async function syncNow() {
     await flush();
@@ -602,7 +623,7 @@
         <button onclick={() => mode = mode === 'brain' ? 'free' : 'brain'}>{mode === 'brain' ? 'CÉREBRO' : 'LIVRE'}</button>
         <GraphPanel bind:settings bind:replay />
       {/if}
-      <select aria-label="Tema" value={theme} onchange={setTheme}><option value="neon">Neon</option><option value="hermes">Hermes</option><option value="light">Claro</option></select>
+      <select aria-label="Tema" value={theme} onchange={setTheme}>{#each THEMES as [id, name]}<option value={id}>{name}</option>{/each}</select>
       <AccountPanel status={syncStatus} onSignIn={(email, password) => syncClient.signIn(email, password)} onSignUp={(email, password) => syncClient.signUp(email, password)} onSignOut={() => syncClient.signOut()} onSyncNow={syncNow} />
     </div>
   </header>
