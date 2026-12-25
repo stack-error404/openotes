@@ -108,7 +108,8 @@
   let saveFailed = false;
   let remoteRefresh = 0;
   const demo = typeof location !== 'undefined' && new URLSearchParams(location.search).has('demo');
-  const demoGraph = demo ? sampleGraph(1000) : null;
+  // ?demo=60, ?demo=300 ou ?demo (1000): notas falsas só no gráfico.
+  const demoGraph = demo ? sampleGraph(Number(new URLSearchParams(location.search).get('demo')) || 1000) : null;
   let sourceGraph = $derived(demoGraph ?? buildGraph(notes));
   let graph = $derived(filterGraph(sourceGraph, settings.filters, settings.groups));
   let results = $derived(searchNotes(notes, search).slice(0, 50));
@@ -367,6 +368,7 @@
   async function openGraphNode(id: string) {
     const newTab = desktop && graphOpenNewTab;
     graphOpenNewTab = false;
+    if (demo) return; // pontos da demonstração nunca viram notas reais
     const note = notes.find((item) => item.id === id);
     if (note) { await openNote(id, newTab); return; }
     const node = graph.nodes.find((item) => item.id === id);

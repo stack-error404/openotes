@@ -122,7 +122,7 @@ export function sampleGraph(count = 1000): GraphData {
       }
 
       // Ligações extras dentro da pasta (efeito elástico ao arrastar).
-      const extraIntra = Math.floor(group.length * 0.55);
+      const extraIntra = Math.floor(group.length * 0.85);
       for (let i = 0; i < extraIntra; i++) {
         const useHub = rng() < 0.35;
         const a = group[useHub ? Math.floor(rng() * hubCount) : Math.floor(rng() * group.length)];

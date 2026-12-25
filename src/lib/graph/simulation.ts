@@ -1,11 +1,16 @@
 import type { GraphData, GraphDisplay, GraphMode, NoteNode, Point } from './types';
 import { brainLayout } from '../brain';
+import { QuadTree } from './quadtree';
 
 export interface SimNode extends NoteNode, Point {
   vx: number;
   vy: number;
   tx: number;
   ty: number;
+  /** Raio físico em unidades de mundo (cresce com o número de links). */
+  r: number;
+  /** Massa: notas com mais links são mais pesadas. */
+  m: number;
 }
 
 export const DEFAULT_DISPLAY: GraphDisplay = {
@@ -16,173 +21,174 @@ export const DEFAULT_DISPLAY: GraphDisplay = {
   repelForce: 1,
   linkForce: 1,
   linkDistance: 1,
+  elasticity: 1,
+  curvature: 1,
+  damping: 1,
+  brightness: 1,
 };
 
 const BASE_LINK_DISTANCE = 150;
-const REPULSION_RADIUS = 180;
-const REPULSION_RADIUS_SQ = REPULSION_RADIUS * REPULSION_RADIUS;
-
-// Hash espacial plano (potência de 2) para evitar alocações por quadro.
-const HASH_BITS = 12;
-const HASH_SIZE = 1 << HASH_BITS;
-const HASH_MASK = HASH_SIZE - 1;
-
-const BASE_DAMPING = 0.82;
-const BASE_ALPHA_DECAY = 0.992;
-const MIN_ALPHA = 0.002;
-const IDLE_SPEED_SQ = 0.0025; // ~0.05 u/frame
+const COLLIDE_PAD = 4;
+const BASE_FRICTION = 0.13;
+const ALPHA_DECAY = 0.99;
+const MIN_ALPHA = 0.005;
+const IDLE_SPEED = 0.06;
+const MAX_SPEED = 45;
 const FIXED_DT = 1 / 60;
-const MAX_DT = 0.05;
 const MAX_SUBSTEPS = 3;
-
-function hashCell(gx: number, gy: number): number {
-  return (Math.imul(gx, 73856093) ^ Math.imul(gy, 19349663)) & HASH_MASK;
-}
+/** Estiramento máximo que a mola de um link enxerga, para não explodir. */
+const MAX_STRETCH = 300;
+/** Quanto do deslocamento cada grau acompanha, e com que rigidez. */
+const FOLLOW_WEIGHT = [0, 0.7, 0.4, 0.2];
+const FOLLOW_STIFFNESS = [0, 0.05, 0.028, 0.016];
 
 export class GraphSimulation {
   nodes: SimNode[] = [];
   links: GraphData['links'] = [];
-  /** Índices planos das pontas de cada link válido (usados pela física e pelo renderizador). */
+  /** Índices planos das pontas de cada link válido. */
   linkA = new Int32Array(0);
   linkB = new Int32Array(0);
+  /** Ponto do meio de cada curva (x, y) e sua velocidade. */
+  ctrl = new Float32Array(0);
+  ctrlV = new Float32Array(0);
   mode: GraphMode = 'brain';
   display: GraphDisplay = { ...DEFAULT_DISPLAY };
+  reducedMotion = false;
 
-  private targets = new Map<string, Point>();
   private adjacency: number[][] = [];
-  private hop1: number[][] = [];
-  private hop2: number[][] = [];
+  private degree = new Int32Array(0);
   private index = new Map<string, number>();
-  private dragged = -1;
+  private tree = new QuadTree();
   private alpha = 1;
+  private settled = false;
+  private quiet = 0;
+  /** Tempo ainda não simulado, em passos de 1/60 s. */
+  private pending = 0;
+  private moving = true;
 
-  // Buffers reutilizados entre quadros (zero alocação em step()).
-  private forcesX = new Float32Array(0);
-  private forcesY = new Float32Array(0);
-  private gridHead = new Int32Array(HASH_SIZE);
-  private gridNext = new Int32Array(0);
+  private dragged = -1;
+  private dragFromX = 0;
+  private dragFromY = 0;
+  private dragVx = 0;
+  private dragVy = 0;
+  /** Vizinhos até 3º grau do nó arrastado. */
+  private followers: number[] = [];
+  private hop = new Uint8Array(0);
+  private startX = new Float32Array(0);
+  private startY = new Float32Array(0);
 
   setGraph(graph: GraphData, mode: GraphMode = this.mode): void {
     const old = new Map(this.nodes.map((node) => [node.id, node]));
-    this.links = graph.links;
-    this.targets = brainLayout.targets(graph.nodes);
+    const oldCtrl = new Map<string, number>();
+    for (let i = 0; i < this.linkA.length; i++) {
+      oldCtrl.set(`${this.nodes[this.linkA[i]].id}\n${this.nodes[this.linkB[i]].id}`, i);
+    }
+    const previousCtrl = this.ctrl;
+    const draggedId = this.dragged === -1 ? null : this.nodes[this.dragged].id;
+    const targets = brainLayout.targets(graph.nodes);
 
     const n = graph.nodes.length;
-    this.nodes = new Array(n);
+    this.links = graph.links;
     this.index = new Map();
-
-    for (let i = 0; i < n; i++) {
-      const node = graph.nodes[i];
-      const target = this.targets.get(node.id) ?? {
-        x: Math.cos(i) * 500,
-        y: Math.sin(i) * 400,
-      };
-      const previous = old.get(node.id);
-      this.nodes[i] = {
-        ...node,
-        x: previous?.x ?? target.x,
-        y: previous?.y ?? target.y,
-        vx: previous ? previous.vx : 0,
-        vy: previous ? previous.vy : 0,
-        tx: target.x,
-        ty: target.y,
-      };
-      this.index.set(node.id, i);
-    }
+    graph.nodes.forEach((node, i) => this.index.set(node.id, i));
 
     this.adjacency = Array.from({ length: n }, () => []);
+    this.degree = new Int32Array(n);
     const validA: number[] = [];
     const validB: number[] = [];
-
-    for (let i = 0; i < graph.links.length; i++) {
-      const link = graph.links[i];
+    for (const link of graph.links) {
       const a = this.index.get(link.source);
       const b = this.index.get(link.target);
-      if (a !== undefined && b !== undefined && a !== b) {
-        this.adjacency[a].push(b);
-        this.adjacency[b].push(a);
-        validA.push(a);
-        validB.push(b);
-      }
+      if (a === undefined || b === undefined || a === b) continue;
+      this.adjacency[a].push(b);
+      this.adjacency[b].push(a);
+      this.degree[a]++;
+      this.degree[b]++;
+      validA.push(a);
+      validB.push(b);
     }
-
     this.linkA = Int32Array.from(validA);
     this.linkB = Int32Array.from(validB);
 
-    // Separa vizinhos de 1º e 2º grau para arrasto elástico macio.
-    this.hop1 = new Array(n);
-    this.hop2 = new Array(n);
-    for (let i = 0; i < n; i++) {
-      const first = new Set<number>(this.adjacency[i]);
-      first.delete(i);
-      this.hop1[i] = Array.from(first);
+    this.nodes = graph.nodes.map((node, i) => {
+      const target = targets.get(node.id) ?? { x: Math.cos(i) * 500, y: Math.sin(i) * 400 };
+      const previous = old.get(node.id);
+      const links = this.degree[i];
+      return {
+        ...node,
+        x: previous?.x ?? target.x,
+        y: previous?.y ?? target.y,
+        vx: previous?.vx ?? 0,
+        vy: previous?.vy ?? 0,
+        tx: target.x,
+        ty: target.y,
+        r: Math.min(26, 7 + 3 * Math.sqrt(links)),
+        m: 1 + 0.35 * Math.sqrt(links),
+      };
+    });
 
-      const second = new Set<number>();
-      for (const j of first) {
-        const adj = this.adjacency[j];
-        for (let k = 0; k < adj.length; k++) {
-          const nb = adj[k];
-          if (nb !== i && !first.has(nb)) {
-            second.add(nb);
-          }
-        }
-      }
-      this.hop2[i] = Array.from(second);
+    this.ctrl = new Float32Array(validA.length * 2);
+    this.ctrlV = new Float32Array(validA.length * 2);
+    for (let i = 0; i < validA.length; i++) {
+      const a = this.nodes[validA[i]];
+      const b = this.nodes[validB[i]];
+      const kept = oldCtrl.get(`${a.id}\n${b.id}`);
+      this.ctrl[i * 2] = kept === undefined ? (a.x + b.x) / 2 : previousCtrl[kept * 2];
+      this.ctrl[i * 2 + 1] = kept === undefined ? (a.y + b.y) / 2 : previousCtrl[kept * 2 + 1];
     }
 
-    if (this.forcesX.length !== n) {
-      this.forcesX = new Float32Array(n);
-      this.forcesY = new Float32Array(n);
-      this.gridNext = new Int32Array(n);
+    this.hop = new Uint8Array(n);
+    this.startX = new Float32Array(n);
+    this.startY = new Float32Array(n);
+    this.followers = [];
+    this.dragged = -1;
+    if (draggedId !== null) {
+      const index = this.index.get(draggedId);
+      if (index !== undefined) this.grab(index);
     }
-
     this.mode = mode;
-    this.alpha = 1;
+    this.wakeUp(1);
   }
 
   setMode(mode: GraphMode): void {
     if (mode === this.mode) return;
     this.mode = mode;
-    this.alpha = 1;
+    this.wakeUp(1);
   }
 
   setDisplay(display: Partial<GraphDisplay>): void {
     const prev = this.display;
     const next: GraphDisplay = { ...prev, ...display };
-    const physicsChanged =
-      next.centerForce !== prev.centerForce ||
-      next.repelForce !== prev.repelForce ||
-      next.linkForce !== prev.linkForce ||
-      next.linkDistance !== prev.linkDistance;
+    const changed = (Object.keys(next) as (keyof GraphDisplay)[]).some((key) => next[key] !== prev[key]);
     this.display = next;
-    if (physicsChanged && this.mode === 'free') {
-      this.alpha = Math.max(this.alpha, 0.8);
-    }
+    if (changed) this.wakeUp(0.8);
   }
 
   /** Reinicia a animação de montagem sem alterar nós ou links. */
   replay(): void {
     const n = this.nodes.length;
     if (n === 0) return;
-
     for (let i = 0; i < n; i++) {
       const node = this.nodes[i];
       if (this.mode === 'brain') {
-        // Parte de perto do centro com leve dispersão espiral determinística.
         const angle = i * 2.399963229728653;
         const radius = 60 + Math.sqrt(i / n) * 260;
         node.x = Math.cos(angle) * radius;
         node.y = Math.sin(angle) * radius;
       } else {
-        // No modo Livre, contrai e deixa repulsão + links expandirem suavemente.
         node.x *= 0.2;
         node.y *= 0.2;
       }
       node.vx = 0;
       node.vy = 0;
     }
+    for (let i = 0; i < this.linkA.length; i++) {
+      this.ctrl[i * 2] = (this.nodes[this.linkA[i]].x + this.nodes[this.linkB[i]].x) / 2;
+      this.ctrl[i * 2 + 1] = (this.nodes[this.linkA[i]].y + this.nodes[this.linkB[i]].y) / 2;
+    }
+    this.ctrlV.fill(0);
     this.dragged = -1;
-    this.alpha = 1;
+    this.wakeUp(1);
   }
 
   getNodeIndex(id: string | null): number {
@@ -195,233 +201,261 @@ export class GraphSimulation {
   }
 
   wake(minAlpha = 0.6): void {
-    if (this.alpha < minAlpha) this.alpha = minAlpha;
+    this.wakeUp(minAlpha);
   }
 
+  private wakeUp(alpha: number): void {
+    this.alpha = Math.max(this.alpha, alpha);
+    this.settled = false;
+    this.quiet = 0;
+    this.moving = true;
+  }
+
+  /** Começa um arrasto: registra quem acompanha e de onde cada um partiu. */
+  private grab(index: number): void {
+    this.dragged = index;
+    this.hop.fill(0);
+    this.followers = [];
+    let frontier = [index];
+    for (let depth = 1; depth <= 3; depth++) {
+      const next: number[] = [];
+      for (const from of frontier) {
+        for (const to of this.adjacency[from]) {
+          if (to === index || this.hop[to]) continue;
+          this.hop[to] = depth;
+          next.push(to);
+          this.followers.push(to);
+        }
+      }
+      frontier = next;
+    }
+    for (const i of this.followers) {
+      this.startX[i] = this.nodes[i].x;
+      this.startY[i] = this.nodes[i].y;
+    }
+    this.dragFromX = this.nodes[index].x;
+    this.dragFromY = this.nodes[index].y;
+    this.dragVx = 0;
+    this.dragVy = 0;
+  }
+
+  /** Move o nó arrastado; os ligados seguem com atraso nos próximos passos. */
   drag(id: string, x: number, y: number): void {
     const index = this.index.get(id);
     if (index === undefined) return;
-    this.dragged = index;
+    if (index !== this.dragged) this.grab(index);
     const node = this.nodes[index];
+    this.dragVx = this.dragVx * 0.4 + (x - node.x) * 0.6;
+    this.dragVy = this.dragVy * 0.4 + (y - node.y) * 0.6;
     node.x = x;
     node.y = y;
     node.vx = 0;
     node.vy = 0;
-    this.alpha = 1;
-  }
-
-  release(): void {
-    if (this.dragged !== -1) {
-      this.dragged = -1;
-      this.alpha = Math.max(this.alpha, 0.85);
-    }
+    this.wakeUp(1);
   }
 
   dragNeighbors(id: string, x: number, y: number): void {
-    const index = this.index.get(id);
-    if (index === undefined) return;
-    const root = this.nodes[index];
-    const dx = x - root.x;
-    const dy = y - root.y;
-    root.x = x;
-    root.y = y;
-    root.vx = 0;
-    root.vy = 0;
+    this.drag(id, x, y);
+  }
 
-    // 1º grau acompanha forte como elástico; 2º grau acompanha suave.
-    const h1 = this.hop1[index];
-    for (let i = 0; i < h1.length; i++) {
-      const node = this.nodes[h1[i]];
-      node.x += dx * 0.55;
-      node.y += dy * 0.55;
-      node.vx = node.vx * 0.5 + dx * 0.09;
-      node.vy = node.vy * 0.5 + dy * 0.09;
+  release(): void {
+    if (this.dragged === -1) return;
+    const node = this.nodes[this.dragged];
+    if (node && !this.reducedMotion) {
+      // O nó mantém o impulso do gesto, passa um pouco do ponto e assenta.
+      const speed = Math.hypot(this.dragVx, this.dragVy);
+      const limit = speed > 30 ? 30 / speed : 1;
+      node.vx = this.dragVx * limit;
+      node.vy = this.dragVy * limit;
     }
-
-    const h2 = this.hop2[index];
-    for (let i = 0; i < h2.length; i++) {
-      const node = this.nodes[h2[i]];
-      node.x += dx * 0.2;
-      node.y += dy * 0.2;
-      node.vx = node.vx * 0.65 + dx * 0.04;
-      node.vy = node.vy * 0.65 + dy * 0.04;
-    }
-
-    this.dragged = index;
-    this.alpha = 1;
+    this.dragged = -1;
+    this.followers = [];
+    this.hop.fill(0);
+    this.wakeUp(0.7);
   }
 
   /**
    * Avança a simulação de forma independente da taxa de quadros.
-   * Retorna `false` quando o sistema já assentou e o rAF pode parar.
+   * Retorna `false` quando o sistema já assentou.
    */
   step(dt: number = FIXED_DT): boolean {
-    const n = this.nodes.length;
-    if (n === 0) return false;
-    if (this.alpha < MIN_ALPHA && this.dragged === -1) return false;
+    if (this.nodes.length === 0) return false;
+    if (this.settled && this.dragged === -1) return false;
 
-    const clampedDt = dt > MAX_DT ? MAX_DT : dt < 0.001 ? 0.001 : dt;
-    const totalScale = clampedDt * 60;
-    const substeps = totalScale > 1.25 ? Math.min(MAX_SUBSTEPS, Math.ceil(totalScale)) : 1;
-    const stepScale = totalScale / substeps;
-
-    let maxSpeedSq = 0;
-    for (let s = 0; s < substeps; s++) {
-      maxSpeedSq = this.stepOnce(stepScale);
+    // Passo fixo: o resultado é o mesmo em telas de 60 ou 120 Hz.
+    this.pending = Math.min(MAX_SUBSTEPS, this.pending + Math.max(0, dt) * 60);
+    while (this.pending >= 0.999) {
+      this.pending -= 1;
+      this.moving = this.tick();
+      if (!this.moving) break;
     }
+    return this.moving;
+  }
 
-    if (this.dragged === -1 && this.alpha < MIN_ALPHA && maxSpeedSq < IDLE_SPEED_SQ) {
-      this.alpha = 0;
-      return false;
-    }
-    return true;
+  private tick(): boolean {
+    const speed = this.stepOnce(1);
+    // Vários passos parados seguidos: o ponto de retorno de uma oscilação não conta.
+    const still = this.dragged === -1 && (speed < IDLE_SPEED || this.alpha < MIN_ALPHA / 5);
+    const cooled = this.mode === 'brain' || this.alpha < MIN_ALPHA * 4;
+    this.quiet = still && cooled ? this.quiet + 1 : 0;
+    if (this.quiet < 30) return true;
+    this.settled = true;
+    return false;
   }
 
   private stepOnce(scale: number): number {
     const nodes = this.nodes;
     const n = nodes.length;
-    const forcesX = this.forcesX;
-    const forcesY = this.forcesY;
     const dragged = this.dragged;
-    const isBrain = this.mode === 'brain';
     const d = this.display;
-
-    forcesX.fill(0);
-    forcesY.fill(0);
-
-    const centerStrength = 0.000025 * Math.max(0, d.centerForce);
-    const repelStrength = 0.012 * Math.max(0, d.repelForce);
-    const linkStrength = 0.0012 * Math.max(0, d.linkForce);
+    const isBrain = this.mode === 'brain';
+    const elasticity = Math.max(0.1, d.elasticity);
+    const friction = Math.min(0.6, Math.max(0.03, BASE_FRICTION * d.damping * (this.reducedMotion ? 3 : 1)));
     const linkDistance = Math.max(10, BASE_LINK_DISTANCE * Math.max(0.1, d.linkDistance));
+    const alpha = Math.max(this.alpha, 0);
+
+    const tree = this.tree;
+    tree.build(nodes);
+
+    const ax = new Float64Array(n);
+    const ay = new Float64Array(n);
 
     if (isBrain) {
-      // No modo Cérebro cada nota busca sua coordenada na silhueta.
       for (let i = 0; i < n; i++) {
-        if (i === dragged) continue;
+        if (i === dragged || this.hop[i]) continue;
         const a = nodes[i];
-        forcesX[i] = (a.tx - a.x) * 0.022;
-        forcesY[i] = (a.ty - a.y) * 0.022;
-      }
-
-      // Efeito elástico enquanto uma ponta está sendo arrastada.
-      if (dragged !== -1) {
-        const adj = this.adjacency[dragged];
-        const root = nodes[dragged];
-        for (let k = 0; k < adj.length; k++) {
-          const j = adj[k];
-          const b = nodes[j];
-          const dx = root.x - b.x;
-          const dy = root.y - b.y;
-          const dist = Math.hypot(dx, dy) || 1;
-          const pull = (dist - linkDistance * 0.5) * 0.0055;
-          forcesX[j] += (dx / dist) * pull;
-          forcesY[j] += (dy / dist) * pull;
-        }
+        // Presa de leve à sua região da silhueta.
+        ax[i] = ((a.tx - a.x) * 0.018 * elasticity) / a.m;
+        ay[i] = ((a.ty - a.y) * 0.018 * elasticity) / a.m;
       }
     } else {
-      // Modo Livre: atração central + repulsão com hash espacial plano (zero alocação).
+      const center = 0.0006 * Math.max(0, d.centerForce);
+      const charge = 90 * Math.max(0, d.repelForce) * alpha;
       for (let i = 0; i < n; i++) {
         if (i === dragged) continue;
         const a = nodes[i];
-        forcesX[i] = -a.x * centerStrength;
-        forcesY[i] = -a.y * centerStrength;
+        ax[i] = -a.x * center * alpha;
+        ay[i] = -a.y * center * alpha;
+        if (charge > 0) tree.repel(nodes, i, charge / a.m, ax, ay);
       }
-
-      if (repelStrength > 0) {
-        const gridHead = this.gridHead;
-        const gridNext = this.gridNext;
-        gridHead.fill(-1);
-
-        const invCell = 1 / REPULSION_RADIUS;
-        for (let i = 0; i < n; i++) {
-          const a = nodes[i];
-          const h = hashCell(Math.floor(a.x * invCell), Math.floor(a.y * invCell));
-          gridNext[i] = gridHead[h];
-          gridHead[h] = i;
-        }
-
-        for (let i = 0; i < n; i++) {
-          if (i === dragged) continue;
-          const a = nodes[i];
-          const gx = Math.floor(a.x * invCell);
-          const gy = Math.floor(a.y * invCell);
-          let fx = forcesX[i];
-          let fy = forcesY[i];
-
-          for (let ox = -1; ox <= 1; ox++) {
-            for (let oy = -1; oy <= 1; oy++) {
-              let j = gridHead[hashCell(gx + ox, gy + oy)];
-              while (j !== -1) {
-                if (j !== i) {
-                  const b = nodes[j];
-                  const dx = a.x - b.x;
-                  const dy = a.y - b.y;
-                  const d2 = dx * dx + dy * dy;
-                  if (d2 > 1 && d2 < REPULSION_RADIUS_SQ) {
-                    const dist = Math.sqrt(d2);
-                    const force = ((REPULSION_RADIUS - dist) * repelStrength) / dist;
-                    fx += dx * force;
-                    fy += dy * force;
-                  }
-                }
-                j = gridNext[j];
-              }
-            }
-          }
-
-          forcesX[i] = fx;
-          forcesY[i] = fy;
-        }
-      }
-
-      // Molas dos links em um único passo linear sobre Int32Array.
-      if (linkStrength > 0) {
-        const linkA = this.linkA;
-        const linkB = this.linkB;
-        for (let i = 0; i < linkA.length; i++) {
-          const ia = linkA[i];
-          const ib = linkB[i];
-          const a = nodes[ia];
-          const b = nodes[ib];
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const dist = Math.hypot(dx, dy) || 1;
-          const force = (dist - linkDistance) * linkStrength;
-          const fx = (dx / dist) * force;
-          const fy = (dy / dist) * force;
-          if (ia !== dragged) {
-            forcesX[ia] += fx;
-            forcesY[ia] += fy;
-          }
-          if (ib !== dragged) {
-            forcesX[ib] -= fx;
-            forcesY[ib] -= fy;
-          }
-        }
+      const stiffness = 0.06 * Math.max(0, d.linkForce) * elasticity * alpha;
+      for (let i = 0; i < this.linkA.length; i++) {
+        const ia = this.linkA[i];
+        const ib = this.linkB[i];
+        const a = nodes[ia];
+        const b = nodes[ib];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        const k = stiffness / Math.max(1, Math.min(this.degree[ia], this.degree[ib]));
+        const force = (Math.min(dist - linkDistance, MAX_STRETCH) / dist) * k;
+        ax[ia] += (dx * force) / a.m;
+        ay[ia] += (dy * force) / a.m;
+        ax[ib] -= (dx * force) / b.m;
+        ay[ib] -= (dy * force) / b.m;
       }
     }
 
-    const damping = Math.pow(BASE_DAMPING, scale);
-    const alphaScale = this.alpha * scale;
-    let maxSpeedSq = 0;
+    // Elástico: quem está ligado ao nó arrastado persegue o deslocamento dele.
+    if (dragged !== -1) {
+      const root = nodes[dragged];
+      const moveX = root.x - this.dragFromX;
+      const moveY = root.y - this.dragFromY;
+      for (const i of this.followers) {
+        const depth = this.hop[i];
+        const node = nodes[i];
+        const k = (FOLLOW_STIFFNESS[depth] * elasticity) / node.m;
+        ax[i] += (this.startX[i] + moveX * FOLLOW_WEIGHT[depth] - node.x) * k;
+        ay[i] += (this.startY[i] + moveY * FOLLOW_WEIGHT[depth] - node.y) * k;
+      }
+      this.dragVx *= Math.pow(0.8, scale);
+      this.dragVy *= Math.pow(0.8, scale);
+    }
 
+    let maxSpeed = 0;
     for (let i = 0; i < n; i++) {
       if (i === dragged) continue;
       const node = nodes[i];
-      const vx = (node.vx + forcesX[i] * alphaScale) * damping;
-      const vy = (node.vy + forcesY[i] * alphaScale) * damping;
+      const keep = Math.pow(1 - friction / Math.sqrt(node.m), scale);
+      let vx = (node.vx + ax[i] * scale) * keep;
+      let vy = (node.vy + ay[i] * scale) * keep;
+      const speed = Math.hypot(vx, vy);
+      if (speed > MAX_SPEED) {
+        vx *= MAX_SPEED / speed;
+        vy *= MAX_SPEED / speed;
+      }
       node.vx = vx;
       node.vy = vy;
       node.x += vx * scale;
       node.y += vy * scale;
-
-      const s2 = vx * vx + vy * vy;
-      if (s2 > maxSpeedSq) maxSpeedSq = s2;
+      if (speed > maxSpeed) maxSpeed = speed;
     }
 
-    if (dragged === -1) {
-      this.alpha *= Math.pow(BASE_ALPHA_DECAY, scale);
+    // Sem sobreposição.
+    tree.build(nodes);
+    for (let pass = 0; pass < 3; pass++) {
+      let worst = 0;
+      for (let i = 0; i < n; i++) worst = Math.max(worst, tree.collide(nodes, i, COLLIDE_PAD, dragged));
+      // Sobreposição que ainda resta conta como movimento.
+      if (pass === 0 && worst > 1 && this.alpha >= MIN_ALPHA) maxSpeed = Math.max(maxSpeed, IDLE_SPEED * 2);
+      if (worst <= 1) break;
     }
-    return maxSpeedSq;
+
+    maxSpeed = Math.max(maxSpeed, this.stepCurves(scale, friction, linkDistance));
+    if (dragged === -1) this.alpha *= Math.pow(ALPHA_DECAY, scale);
+    return maxSpeed;
+  }
+
+  /** O meio de cada linha segue o centro com atraso; frouxa curva, esticada endireita. */
+  private stepCurves(scale: number, friction: number, linkDistance: number): number {
+    const nodes = this.nodes;
+    const ctrl = this.ctrl;
+    const vel = this.ctrlV;
+    const curvature = Math.max(0, this.display.curvature);
+    const spring = 0.07 * Math.max(0.1, this.display.elasticity);
+    const keep = Math.pow(1 - Math.min(0.7, friction * 1.1), scale);
+    const isBrain = this.mode === 'brain';
+    let maxSpeed = 0;
+
+    for (let i = 0; i < this.linkA.length; i++) {
+      const a = nodes[this.linkA[i]];
+      const b = nodes[this.linkB[i]];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const rest = isBrain ? Math.hypot(b.tx - a.tx, b.ty - a.ty) || 1 : linkDistance;
+      const ratio = len / rest;
+      const slack = Math.max(0, 1 - ratio);
+      const taut = ratio > 1 ? 1 / (ratio * ratio) : 1;
+      const sag = curvature * len * (0.07 * taut + 0.22 * slack) * (i & 1 ? 1 : -1);
+      const tx = (a.x + b.x) / 2 - (dy / len) * sag;
+      const ty = (a.y + b.y) / 2 + (dx / len) * sag;
+      const j = i * 2;
+
+      if (this.reducedMotion || curvature === 0) {
+        ctrl[j] = tx;
+        ctrl[j + 1] = ty;
+        vel[j] = vel[j + 1] = 0;
+        continue;
+      }
+
+      vel[j] = (vel[j] + (tx - ctrl[j]) * spring * scale) * keep;
+      vel[j + 1] = (vel[j + 1] + (ty - ctrl[j + 1]) * spring * scale) * keep;
+      ctrl[j] += vel[j] * scale;
+      ctrl[j + 1] += vel[j + 1] * scale;
+
+      // Limita o quanto a curva pode se afastar do centro.
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2;
+      const off = Math.hypot(ctrl[j] - mx, ctrl[j + 1] - my);
+      const max = len * 0.45 + 6;
+      if (off > max) {
+        ctrl[j] = mx + ((ctrl[j] - mx) * max) / off;
+        ctrl[j + 1] = my + ((ctrl[j + 1] - my) * max) / off;
+      }
+      const speed = Math.abs(vel[j]) + Math.abs(vel[j + 1]);
+      if (speed > maxSpeed) maxSpeed = speed;
+    }
+    return maxSpeed;
   }
 }

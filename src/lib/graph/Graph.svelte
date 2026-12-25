@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import type { GraphData, GraphDisplay, GraphMode, Point } from './types';
   import { brainLayout } from '../brain';
-  import { DEFAULT_DISPLAY, GraphSimulation } from './simulation';
+  import { DEFAULT_DISPLAY } from './simulation';
+  import { PhysicsEngine } from './engine';
   import {
     createRenderScratch,
     drawGraph,
@@ -16,17 +17,24 @@
     display = DEFAULT_DISPLAY,
     replay = 0,
     onopen,
+    onhover,
   }: {
     graph: GraphData;
     mode?: GraphMode;
     display?: GraphDisplay;
     replay?: number;
     onopen?: (id: string) => void;
+    /** Ponteiro do mouse sobre um nó (x/y da janela); `null` ao sair. */
+    onhover?: (target: { id: string; x: number; y: number } | null) => void;
   } = $props();
 
   let canvas: HTMLCanvasElement;
   let ctx: CanvasRenderingContext2D | null = null;
-  const sim = new GraphSimulation();
+  const engine = new PhysicsEngine(() => {
+    dirty = true;
+    schedule();
+  });
+  const sim = engine.view;
   const scratch = createRenderScratch();
   const view = { x: 0, y: 0, scale: 1 };
   let colors = readColors();
@@ -60,6 +68,21 @@
   let fastGesture = false;
 
   const TAP_TOLERANCE = 10;
+  /** Quadros por segundo em repouso (só a respiração). */
+  const REST_FPS = 20;
+  let restTimer = 0;
+  let reducedMotion = false;
+  let hoverId: string | null = null;
+
+  // Medidor de desempenho: só aparece com ?demo ou ?fps. ?bench mantém tudo em movimento.
+  const params = new URLSearchParams(location.search);
+  const showStats = params.has('demo') || params.has('fps');
+  const bench = params.has('bench');
+  let stats = $state('');
+  let statFrames = 0;
+  let statDraw = 0;
+  let statSince = 0;
+  let benchFrame = 0;
 
   // Interpolação suave do zoom por roda do mouse.
   let zoomActive = false;
@@ -77,7 +100,9 @@
   const MAX_SCALE = 3.0;
 
   function schedule() {
-    if (!mounted || raf) return;
+    if (!mounted || raf || document.hidden) return;
+    clearTimeout(restTimer);
+    restTimer = 0;
     raf = requestAnimationFrame(tick);
   }
 
@@ -131,6 +156,7 @@
 
   function draw() {
     if (!ctx || !viewW || !viewH) return;
+    const started = performance.now();
     drawGraph(ctx, sim.nodes, sim.linkA, sim.linkB, view, viewW, viewH, colors, {
       selectedIndex,
       display,
@@ -138,7 +164,33 @@
       outline: brainLayout.outline,
       fastGesture,
       scratch,
+      ctrl: sim.ctrl,
+      time: reducedMotion ? 0 : started / 1000,
     });
+    if (showStats) measure(started);
+  }
+
+  function measure(started: number) {
+    const now = performance.now();
+    statFrames++;
+    statDraw += now - started;
+    if (!statSince) statSince = now;
+    if (now - statSince < 1000) return;
+    const fps = Math.round((statFrames * 1000) / (now - statSince));
+    stats = `${fps} fps · ${(statDraw / statFrames).toFixed(1)} ms · ${sim.nodes.length} notas · ${sim.linkA.length} links`;
+    statFrames = 0;
+    statDraw = 0;
+    statSince = now;
+  }
+
+  /** Arrasta a nota mais ligada em círculos para medir o pior caso. */
+  function runBench() {
+    if (!sim.nodes.length) return;
+    let hub = 0;
+    for (let i = 1; i < sim.nodes.length; i++) if (sim.nodes[i].r > sim.nodes[hub].r) hub = i;
+    const node = sim.nodes[hub];
+    const angle = (benchFrame++ / 120) * Math.PI * 2;
+    engine.drag(node.id, node.tx + Math.cos(angle) * 250, node.ty + Math.sin(angle) * 180);
   }
 
   function tick(now: number) {
@@ -194,8 +246,9 @@
       dirty = true;
     }
 
-    // 3) Física independente da taxa de quadros.
-    const moving = sim.step(dt);
+    // 3) Física no Web Worker.
+    if (bench) runBench();
+    const moving = engine.step(dt);
 
     if (moving || dirty) {
       draw();
@@ -210,6 +263,14 @@
       if (fastGesture) {
         fastGesture = false;
         draw();
+      }
+      // Em repouso, poucos quadros só para a respiração; poupa bateria.
+      if (!reducedMotion && !restTimer && !document.hidden) {
+        restTimer = window.setTimeout(() => {
+          restTimer = 0;
+          dirty = true;
+          schedule();
+        }, 1000 / REST_FPS);
       }
     }
   }
@@ -227,8 +288,33 @@
     return [a.value, b.value];
   }
 
+  function nodeAt(p: Point): number {
+    const world = screenToWorld(p, view, viewW, viewH);
+    const hit = 24 / view.scale;
+    let nearest = -1;
+    let best = Infinity;
+    for (let i = 0; i < sim.nodes.length; i++) {
+      const n = sim.nodes[i];
+      const d2 = (n.x - world.x) ** 2 + (n.y - world.y) ** 2;
+      const reach = Math.max(hit, n.r);
+      if (d2 < reach * reach && d2 < best) {
+        best = d2;
+        nearest = i;
+      }
+    }
+    return nearest;
+  }
+
+  function hover(id: string | null, e?: PointerEvent) {
+    if (id === hoverId) return;
+    hoverId = id;
+    if (canvas) canvas.style.cursor = id ? 'pointer' : '';
+    onhover?.(id && e ? { id, x: e.clientX, y: e.clientY } : null);
+  }
+
   function down(e: PointerEvent) {
     updateRect();
+    hover(null);
     canvas.setPointerCapture(e.pointerId);
     const p = pointerPos(e);
     pointers.set(e.pointerId, p);
@@ -239,22 +325,7 @@
     zoomActive = false;
 
     if (pointers.size === 1) {
-      const world = screenToWorld(p, view, viewW, viewH);
-      const hitRadius = 24 / view.scale;
-      const hitRadiusSq = hitRadius * hitRadius;
-      let nearest = -1;
-      let bestD2 = hitRadiusSq;
-
-      for (let i = 0; i < sim.nodes.length; i++) {
-        const n = sim.nodes[i];
-        const dx = n.x - world.x;
-        const dy = n.y - world.y;
-        const d2 = dx * dx + dy * dy;
-        if (d2 < bestD2) {
-          bestD2 = d2;
-          nearest = i;
-        }
-      }
+      const nearest = nodeAt(p);
 
       if (nearest !== -1) {
         const node = sim.nodes[nearest];
@@ -266,7 +337,7 @@
         selectedId = node.id;
         selectedIndex = nearest;
         panning = false;
-        sim.drag(node.id, node.x, node.y);
+        engine.drag(node.id, node.x, node.y);
       } else {
         draggingId = null;
         tapNodeId = null;
@@ -283,7 +354,7 @@
         pinchCenterX = (pair[0].x + pair[1].x) * 0.5;
         pinchCenterY = (pair[0].y + pair[1].y) * 0.5;
       }
-      sim.release();
+      engine.release();
       draggingId = null;
       tapNodeId = null;
       tapMoved = true;
@@ -297,7 +368,14 @@
 
   function move(e: PointerEvent) {
     const existing = pointers.get(e.pointerId);
-    if (!existing) return;
+    if (!existing) {
+      if (e.pointerType === 'mouse' && pointers.size === 0) {
+        updateRect();
+        const i = nodeAt(pointerPos(e));
+        hover(i === -1 ? null : sim.nodes[i].id, e);
+      }
+      return;
+    }
     const p = pointerPos(e);
     existing.x = p.x;
     existing.y = p.y;
@@ -332,7 +410,7 @@
       }
       if (tapMoved) {
         const world = screenToWorld(p, view, viewW, viewH);
-        sim.dragNeighbors(draggingId, world.x, world.y);
+        engine.drag(draggingId, world.x, world.y);
         dirty = true;
         schedule();
       }
@@ -362,7 +440,7 @@
     if (pointers.size === 0) {
       const openId = tapNodeId && !tapMoved ? tapNodeId : null;
       if (draggingId) {
-        sim.release();
+        engine.release();
         draggingId = null;
       }
       tapNodeId = null;
@@ -418,22 +496,27 @@
   }
 
   $effect(() => {
-    sim.setGraph(graph, mode);
-    selectedIndex = sim.getNodeIndex(selectedId);
-    if (selectedIndex === -1) selectedId = null;
-    if (!fitted && viewW && viewH) fitToView();
+    const next = graph;
+    untrack(() => {
+      engine.setGraph(next, mode);
+      selectedIndex = sim.getNodeIndex(selectedId);
+      if (selectedIndex === -1) selectedId = null;
+      if (!fitted && viewW && viewH) fitToView();
+    });
     dirty = true;
     schedule();
   });
 
   $effect(() => {
-    sim.setMode(mode);
+    const next = mode;
+    untrack(() => engine.setMode(next));
     dirty = true;
     schedule();
   });
 
   $effect(() => {
-    sim.setDisplay(display);
+    const next = display;
+    untrack(() => engine.setDisplay(next));
     dirty = true;
     schedule();
   });
@@ -441,7 +524,7 @@
   $effect(() => {
     if (replay !== lastReplay) {
       lastReplay = replay;
-      sim.replay();
+      untrack(() => engine.replay());
       dirty = true;
       schedule();
     }
@@ -450,6 +533,31 @@
   onMount(() => {
     mounted = true;
     lastReplay = replay;
+
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const applyMotion = () => {
+      reducedMotion = motion.matches;
+      engine.setReducedMotion(reducedMotion);
+      dirty = true;
+      schedule();
+    };
+    motion.addEventListener('change', applyMotion);
+    applyMotion();
+
+    // Em segundo plano nada é simulado nem desenhado.
+    const visibility = () => {
+      if (document.hidden) {
+        if (raf) cancelAnimationFrame(raf);
+        clearTimeout(restTimer);
+        raf = 0;
+        restTimer = 0;
+        lastFrameTime = 0;
+      } else {
+        dirty = true;
+        schedule();
+      }
+    };
+    document.addEventListener('visibilitychange', visibility);
     resize();
 
     const observer = new ResizeObserver(resize);
@@ -472,6 +580,11 @@
       raf = 0;
       observer.disconnect();
       themeObserver.disconnect();
+      motion.removeEventListener('change', applyMotion);
+      document.removeEventListener('visibilitychange', visibility);
+      clearTimeout(restTimer);
+      hover(null);
+      engine.destroy();
     };
   });
 </script>
@@ -482,6 +595,24 @@
   onpointermove={move}
   onpointerup={up}
   onpointercancel={up}
+  onpointerleave={() => hover(null)}
   onwheel={wheel}
   aria-label="Gráfico de notas"
 ></canvas>
+{#if showStats && stats}<output class="graph-stats">{stats}</output>{/if}
+
+<style>
+  .graph-stats {
+    position: fixed;
+    left: 50%;
+    top: calc(64px + env(safe-area-inset-top));
+    transform: translateX(-50%);
+    z-index: 30;
+    pointer-events: none;
+    white-space: nowrap;
+    font: 11px var(--font-mono);
+    color: var(--green);
+    background: var(--bg);
+    padding: 2px 8px;
+  }
+</style>
